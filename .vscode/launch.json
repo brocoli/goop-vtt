@@ -1,0 +1,17 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "GoopVTT - Debug",
+            "type": "gdb",
+            "request": "launch",
+            "target": "${command:cmake.launchTargetPath}",
+            "cwd": "${workspaceFolder}",
+            "gdbpath": "/usr/bin/gdb",
+            "autorun": [
+                "set print pretty on",
+                "set print object on"
+            ]
+        }
+    ]    
+}
