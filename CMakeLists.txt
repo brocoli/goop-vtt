@@ -22,7 +22,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_definitions(goop_vtt-foundation INTERFACE _LIBCPP_NO_EXCEPTIONS _GLIBCXX_NO_EXCEPTIONS)
 elseif(MSVC)
     target_compile_options(goop_vtt-foundation INTERFACE /EHs-c- /we4530)
-    target_compile_definitions(goop_vtt-foundation INTERFACE _HAS_EXCEPTIONS=0)
+    target_compile_definitions(goop_vtt-foundation INTERFACE
+        _HAS_EXCEPTIONS=0
+        WIN32_LEAN_AND_MEAN NOMINMAX) # also make sure the windows api is compatible
 endif()
 
 ## external dependencies

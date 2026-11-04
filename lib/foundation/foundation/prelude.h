@@ -8,6 +8,8 @@
 namespace goop_vtt {
 namespace foundation {
 
+} // namespace foundation
+
 template <typename... Args>
 [[noreturn]] inline void fatal_error(fmt::format_string<Args...> format, Args&&... args) {
     fmt::print(stderr, format, std::forward<Args>(args)...);
@@ -15,5 +17,4 @@ template <typename... Args>
     std::abort();
 }
 
-}
-}
+} // namespace goop_vtt

@@ -1,13 +1,33 @@
 #include <foundation/memory.h>
 
-#include <iostream>
+using goop_vtt::foundation::MemCentral;
 
-using goop_vtt::foundation::MemoryManager;
-using goop_vtt::foundation::fatal_error;
+namespace goop_vtt {
+namespace foundation {
+
+MemCentral* g_MemCentral{nullptr};
+
+} // namespace foundation
+
+void create_globals()
+{
+    foundation::g_MemCentral = new foundation::MemCentral{};
+}
+
+void destroy_globals()
+{
+    delete foundation::g_MemCentral;
+}
+
+} // namespace goop_vtt
 
 int main() {
-    MemoryManager memMan{};
-    std::cout << "Hello, world!";
-    fatal_error("oops {}", "test error");
+    goop_vtt::create_globals();
+
+
+
+    
+    
+    goop_vtt::destroy_globals();
     return 0;
 }

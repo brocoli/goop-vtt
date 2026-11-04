@@ -2,12 +2,553 @@
 
 #include <foundation/prelude.h>
 
+#include <atomic>
+#include <cerrno>
+#include <cstddef>
+#include <expected>
+#include <memory>
+#include <new>
+#include <system_error>
+#include <thread>
+#include <type_traits>
+
+#ifdef _WIN32
+    #include <windows.h>
+#else // _WIN32
+    #include <sys/mman.h>
+    #include <unistd.h>
+#endif // _WIN32 else
+
 namespace goop_vtt {
 namespace foundation {
 
-class MemoryManager {
+[[nodiscard]] inline constexpr std::size_t power_of_2(std::size_t n) {
+    return std::size_t{1} << n;
+}
 
+[[nodiscard]] inline constexpr std::size_t mem_page_size() {
+#ifdef _WIN32
+    SYSTEM_INFO system_info;
+    GetSystemInfo(&system_info);
+    return system_info.dwPageSize;
+#else // _WIN32
+    return static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
+#endif // _WIN32 else
+}
+
+namespace detail {
+
+inline std::unexpected<std::error_code> last_error() {
+#ifdef _WIN32
+    return std::unexpected{std::error_code{
+        static_cast<int>(GetLastError()),
+        std::system_category()
+    }};
+#else
+    return std::unexpected{std::error_code{errno, std::system_category()}};
+#endif // _WIN32 else
+}
+
+inline void prefault(std::byte* data_ptr, std::size_t total_size) {
+    // touch each page by writing a 0 byte in each, forcing the OS to provide them immediately
+    // note: in linux, a read is not enough
+    const std::size_t step_bytes{mem_page_size()};
+    for (std::size_t offset_bytes{0}; offset_bytes < total_size; offset_bytes += step_bytes)
+    {
+        *reinterpret_cast<volatile std::byte*>(data_ptr + offset_bytes) = std::byte{0};
+    }
+}
+
+} // namespace detail
+
+[[nodiscard]] inline std::expected<std::byte*, std::error_code> mem_reserve(std::size_t size) {
+#ifdef _WIN32
+    void* reserved_mem{VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_NOACCESS)};
+    if (reserved_mem == nullptr)
+        return detail::last_error();
+    return static_cast<std::byte*>(reserved_mem);
+#else // _WIN32
+    void* reserved_mem{mmap(
+        nullptr,
+        size,
+        PROT_NONE,
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
+        -1,
+        0
+    )};
+    if (reserved_mem == MAP_FAILED)
+        return detail::last_error();
+    return static_cast<std::byte*>(reserved_mem);
+#endif // _WIN32 else
+}
+
+[[nodiscard]] inline std::expected<void, std::error_code> mem_commit(
+    std::byte* data_ptr, std::size_t size) {
+#ifdef _WIN32
+    if (VirtualAlloc(data_ptr, size, MEM_COMMIT, PAGE_READWRITE) == nullptr)
+        return detail::last_error();
+    return {};
+#else // _WIN32
+    if (mprotect(data_ptr, size, PROT_READ | PROT_WRITE) != 0)
+        return detail::last_error();
+    return {};
+#endif // _WIN32 else
+}
+
+[[nodiscard]] inline std::expected<void, std::error_code> mem_commit_with_prefault(
+    std::byte* data_ptr, std::size_t size) {
+
+    std::expected<void, std::error_code> commit_result{mem_commit(data_ptr, size)};
+    if (!commit_result.has_value())
+        return commit_result;
+
+#ifdef _WIN32
+    detail::prefault(data_ptr, size);
+    return {};
+#else // _WIN32
+#ifdef MADV_POPULATE_WRITE
+    if (madvise(data_ptr, size, MADV_POPULATE_WRITE) == 0)
+        return {};
+
+    if (errno != EINVAL) // edge case: old kernel (<5.14) with manually defined MADV_POPULATE_WRITE
+        return detail::last_error();
+#endif // MADV_POPULATE_WRITE
+    detail::prefault(data_ptr, size);
+    return {};
+#endif // _WIN32 else
+}
+
+[[nodiscard]] inline std::expected<void, std::error_code> mem_decommit(
+    std::byte* data_ptr, std::size_t size) {
+#ifdef _WIN32
+    if (!VirtualFree(data_ptr, size, MEM_DECOMMIT))
+        return detail::last_error();
+
+    return {};
+#else // _WIN32
+    if (madvise(data_ptr, size, MADV_DONTNEED) != 0)
+        return detail::last_error();
+
+    if (mprotect(data_ptr, size, PROT_NONE) != 0)
+        return detail::last_error();
+
+    return {};
+#endif // _WIN32 else
+}
+
+inline void mem_release(std::byte* data_ptr, std::size_t total_size) {
+#ifdef _WIN32
+    (void)total_size;
+    VirtualFree(data_ptr, 0, MEM_RELEASE);
+#else // _WIN32
+    munmap(data_ptr, total_size);
+#endif // _WIN32 else
+}
+
+[[nodiscard]] inline constexpr std::size_t ceil_to_mult(std::size_t size, std::size_t multiple) {
+    return ((size + multiple - 1) / multiple) * multiple;
+}
+
+class ArenaCore {
+public:
+    ArenaCore(const ArenaCore&) = delete;
+    ArenaCore& operator=(const ArenaCore&) = delete;
+
+    ArenaCore(ArenaCore&& other) = delete;
+    ArenaCore& operator=(ArenaCore&& other) = delete;
+
+    ~ArenaCore() {
+        if (data_ptr_ != nullptr) {
+            mem_release(data_ptr_, reserved_space_);
+        }
+    }
+
+private:
+    friend class MemCentral;
+
+protected:
+    explicit ArenaCore(std::byte* data_ptr, std::size_t reserved_space, std::size_t headroom) :
+        reserved_space_(reserved_space),
+        headroom_(ceil_to_mult(headroom, mem_page_size())),
+        data_ptr_(data_ptr) {}
+
+    const std::size_t reserved_space_;
+    const std::size_t headroom_;
+
+    std::size_t allocator_committed_at_last_request_{0};
+    alignas(std::hardware_destructive_interference_size)
+    std::atomic<std::size_t> allocator_cursor_{0};
+    alignas(std::hardware_destructive_interference_size)
+    std::atomic<std::size_t> allocator_committed_{0};
+
+    std::byte*const data_ptr_;
 };
 
-}
-}
+struct BulkKind {};
+
+template<typename T, std::size_t align = alignof(std::max_align_t)>
+struct PoolKind {};
+
+template<typename T, std::size_t align = alignof(std::max_align_t)>
+struct alignas(align) PoolChunk {
+    T contents_;
+    bool is_alive_{false};
+};
+
+// fixed-size at reservation size. supports arbitrary-size allocs in a ring strcture
+// for event queues and other fast producer/consumer patterns where data becomes stale quickly
+struct RingKind {};
+
+// supports arbitrary-size allocs, growing commits, and stack rewind
+// for general-purpose data and scratch arenas that span deep calls
+struct StackKind {};
+
+template<typename ArenaKind>
+class Arena : public ArenaCore {};
+
+// BulkKind: supports arbitrary-size allocs, growing commits, and rewinding fully without release
+// for per-frame arenas, triple-buffered snapshots handed through threads, and bulk temp memory
+template<>
+class Arena<BulkKind> : public ArenaCore {
+    using super = ArenaCore;
+
+public:
+    Arena<BulkKind>(const Arena<BulkKind>&) = delete;
+    Arena<BulkKind>& operator=(const Arena<BulkKind>&) = delete;
+
+    Arena<BulkKind>(Arena<BulkKind>&& other) = delete;
+    Arena<BulkKind>& operator=(Arena<BulkKind>&& other) = delete;
+
+    explicit Arena<BulkKind>(
+        std::byte* data_ptr,
+        std::size_t reserved_space = power_of_2(30),
+        std::size_t headroom = power_of_2(20)) :
+        super(data_ptr, reserved_space, headroom) {}
+
+    ~Arena<BulkKind>() {}
+
+private:
+    friend class MemCentral;
+
+    void rewind() {
+        super::allocator_cursor_.store(0, std::memory_order_relaxed);
+        super::allocator_committed_at_last_request_ = 0;
+    }
+};
+
+// PoolKind: allocation size is fixed, and supports a freelist for block reuse
+// for component arrays, particles, etc...
+template<typename T, std::size_t align>
+class Arena<PoolKind<T, align>> : public ArenaCore {
+    using super = ArenaCore;
+
+public:
+    Arena<PoolKind<T, align>>(const Arena<PoolKind<T, align>>&) = delete;
+    Arena<PoolKind<T, align>>& operator=(const Arena<PoolKind<T, align>>&) = delete;
+
+    Arena<PoolKind<T, align>>(Arena<PoolKind<T, align>>&& other) = delete;
+    Arena<PoolKind<T, align>>& operator=(Arena<PoolKind<T, align>>&& other) = delete;
+
+    explicit Arena<PoolKind<T, align>>(
+        std::byte* data_ptr,
+        std::size_t count = 1,
+        std::size_t reserved_space = power_of_2(30)) :
+        super(data_ptr, reserved_space, 0),
+        count_(count) {}
+
+    ~Arena<PoolKind<T, align>>() {}
+
+private:
+    friend class MemCentral;
+
+protected:
+    const std::size_t count_;
+};
+
+class MemCentral final {
+public:
+    explicit MemCentral() {}
+
+    MemCentral(const MemCentral&) = delete;
+    MemCentral& operator=(const MemCentral&) = delete;
+
+    MemCentral(MemCentral&& other) = delete;
+    MemCentral& operator=(MemCentral&& other) = delete;
+
+    ~MemCentral() {
+        allocator_.request_stop();
+
+        ArenaCore* expected{nullptr};
+        allocating_arena_.compare_exchange_strong(
+            expected, // black magic: the pointer from stop_tag is never dereferenced
+            reinterpret_cast<ArenaCore*>(&stop_tag_),
+            std::memory_order_acq_rel
+        );
+        allocating_arena_.notify_all();
+
+        allocator_.join();
+    }
+
+    [[nodiscard]] std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> new_bulk_arena(
+        std::size_t reserved_address_space,
+        std::size_t headroom = power_of_2(20)) {
+
+        headroom = ceil_to_mult(headroom, mem_page_size());
+        reserved_address_space = ceil_to_mult(reserved_address_space, headroom);
+
+        std::expected<std::byte*, std::error_code> data_ptr{mem_reserve(reserved_address_space)};
+        if (!data_ptr.has_value())
+            return std::unexpected(data_ptr.error());
+
+        // eagerly handle the first commit
+        const std::size_t initial_commit_size{std::min(reserved_address_space, 2*headroom)};
+        std::expected<void, std::error_code> initial_commit_result{mem_commit_with_prefault(
+            data_ptr.value(),
+            initial_commit_size
+        )};
+
+        if (!initial_commit_result.has_value()) {
+            mem_release(data_ptr.value(), reserved_address_space);
+            return std::unexpected(initial_commit_result.error());
+        }
+
+        std::unique_ptr<Arena<BulkKind>> arena{std::make_unique<Arena<BulkKind>>(
+            data_ptr.value(),
+            reserved_address_space,
+            headroom
+        )};
+
+        arena->allocator_committed_.store(initial_commit_size, std::memory_order_relaxed);
+
+        return arena;
+    }
+
+    template<typename T, std::size_t align = alignof(std::max_align_t)>
+    [[nodiscard]] std::expected<std::unique_ptr<Arena<PoolKind<T, align>>>, std::error_code>
+        new_pool_arena(std::size_t count) {
+
+        static_assert(
+            std::is_standard_layout_v<PoolChunk<T, align>>,
+            "T must be a standard-layout class"
+        );
+
+        const std::size_t chunk_size{sizeof(PoolChunk<T, align>)};
+        const std::size_t reserved_address_space{chunk_size*count};
+
+        std::expected<std::byte*, std::error_code> data_ptr{mem_reserve(reserved_address_space)};
+        if (!data_ptr.has_value())
+            return std::unexpected(data_ptr.error());
+
+        // pool arena is fixed size, so prefault everything immediately
+        const std::size_t initial_commit_size{reserved_address_space};
+        std::expected<void, std::error_code> initial_commit_result{mem_commit(
+            data_ptr.value(),
+            initial_commit_size
+        )};
+
+        if (!initial_commit_result.has_value()) {
+            mem_release(data_ptr.value(), reserved_address_space);
+            return std::unexpected(initial_commit_result.error());
+        }
+
+        std::unique_ptr<Arena<PoolKind<T, align>>> arena{std::make_unique<Arena<PoolKind<T, align>>>(
+            data_ptr.value(),
+            reserved_address_space,
+            count
+        )};
+
+        arena->allocator_committed_.store(initial_commit_size, std::memory_order_relaxed);
+
+        return arena;
+    }
+
+    // call ensure_arena_unused before destroying an arena to avoid breaking the allocator thread
+    template<typename ArenaKind>
+    void ensure_arena_unused(Arena<ArenaKind>& arena) {
+        ArenaCore* arena_core{static_cast<ArenaCore*>(arena)};
+
+        ArenaCore* current;
+        do {
+            current = allocating_arena_.load(std::memory_order_acquire);
+
+            if (current != arena_core)
+                break;
+
+            allocating_arena_.wait(current);
+        } while(true);
+    }
+
+    template<typename T>
+    [[nodiscard]] T* allocate_in_bulk(Arena<BulkKind>& arena, std::size_t count = 1) {
+        constexpr const std::size_t min_align{alignof(std::max_align_t)};
+
+        const std::size_t size_bytes{sizeof(T)*count};
+        std::size_t align{alignof(T)};
+        if (align < min_align) {
+            align = min_align;
+        }
+
+        std::expected<std::byte*, std::error_code> grow_allocate_result{
+            grow_allocate(arena, size_bytes, align)
+        };
+
+        if (grow_allocate_result.has_value()) {
+            return static_cast<T*>(grow_allocate_result.value());
+        }
+
+        fatal_error("Allocation error");
+        return nullptr;
+    }
+
+    template<typename T, std::size_t align = alignof(std::max_align_t)>
+    [[nodiscard]] T* allocate_in_pool(Arena<PoolKind<T, align>>& arena) {
+        PoolChunk<T, align>* data{reinterpret_cast<PoolChunk<T, align>>(arena.data_ptr_)};
+
+        for (PoolChunk<T, align>* i{0}; i < arena.count_ ; ++i) {
+            PoolChunk<T, align>* ith_chunk{data[i]};
+
+            if (!ith_chunk->is_alive_) {
+                ith_chunk->is_alive_ = true;
+                return &ith_chunk->contents_;
+            }
+        }
+    }
+
+private:
+    std::expected<std::byte*, std::error_code> grow_allocate(
+        ArenaCore& arena,
+        std::size_t size,
+        std::size_t align) {
+
+        const std::size_t reserved_space{arena.reserved_space_};
+        const std::size_t cursor_old{arena.allocator_cursor_.load(std::memory_order_relaxed)};
+        const std::size_t padded_cursor{(cursor_old + align - 1) & ~(align - 1)};
+
+        if (reserved_space < padded_cursor || reserved_space - padded_cursor < size)
+            return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+
+        const std::size_t cursor_new{padded_cursor + size};
+
+        arena.allocator_cursor_.store(cursor_new, std::memory_order_relaxed);
+
+        std::size_t allocator_committed{arena.allocator_committed_.load(std::memory_order_acquire)};
+        if (allocator_committed < cursor_new) { // sad: the allocator is behind on his work
+            std::expected<void, std::error_code> wait_result{
+                wait_for_commit(arena, cursor_new)
+            };
+            if (!wait_result.has_value()) {
+                arena.allocator_cursor_.store(cursor_old, std::memory_order_relaxed);
+                return std::unexpected(wait_result.error());
+            }
+        } else if (
+            allocator_committed < reserved_space
+            && allocator_committed - cursor_new < arena.headroom_
+            && allocator_committed != arena.allocator_committed_at_last_request_) {
+
+            if (try_prepare_arena_for_commit_and_wake_allocator(arena)) {
+                arena.allocator_committed_at_last_request_ = allocator_committed;
+            }
+        }
+
+        return arena.data_ptr_ + padded_cursor;
+    }
+
+    bool try_prepare_arena_for_commit_and_wake_allocator(ArenaCore& arena) {
+        if (allocating_arena_.load(std::memory_order_relaxed))
+            return false; // allocator is busy (quick check)
+
+        ArenaCore* expected{nullptr};
+        if (!allocating_arena_.compare_exchange_strong(
+            expected,
+            &arena,
+            std::memory_order_acq_rel
+        )) {
+            return false; // allocator is busy (slow check - needed for the memory guarantee)
+        }
+
+        allocating_arena_.notify_one();
+        return true;
+    }
+
+    std::expected<void, std::error_code> wait_for_commit(ArenaCore& arena, std::size_t needed) { do {
+        if (arena.allocator_committed_.load(std::memory_order_acquire) >= needed)
+            return {};
+
+        if (allocator_failed_.load(std::memory_order_acquire))
+            return std::unexpected(error_if_allocator_failed_);
+
+        ArenaCore* allocating_arena{allocating_arena_.load(std::memory_order_acquire)};
+        if (allocating_arena != nullptr) {
+            allocating_arena_.wait(allocating_arena); // allocator is in use, wait
+        } else {
+            try_prepare_arena_for_commit_and_wake_allocator(arena); // allocator is free
+        }
+    } while(true); }
+
+    void allocator_grow(ArenaCore& arena) { do {
+        const std::size_t committed_memory{
+            arena.allocator_committed_.load(std::memory_order_relaxed)
+        };
+        const std::size_t allocator_cursor{
+            arena.allocator_cursor_.load(std::memory_order_relaxed)
+        };
+        const std::size_t commit_target{std::min(
+            allocator_cursor + arena.headroom_,
+            arena.reserved_space_ 
+        )};
+
+        if (committed_memory >= commit_target)
+            return;
+
+        const std::size_t extra_size{std::min(
+            arena.headroom_,
+            arena.reserved_space_ - committed_memory
+        )};
+
+        std::expected<void, std::error_code> commit_result{mem_commit_with_prefault(
+            arena.data_ptr_ + committed_memory,
+            extra_size
+        )};
+
+        if (!commit_result.has_value()) {
+            error_if_allocator_failed_ = commit_result.error();
+            allocator_failed_.store(true, std::memory_order_release);
+            return;
+        }
+
+        arena.allocator_committed_.store(
+            committed_memory + extra_size,
+            std::memory_order_release
+        );
+
+        // no return: evaluate again in case the cursor moved
+    } while(true); }
+
+    void allocator_run(std::stop_token stop_token) { do {
+        ArenaCore* allocating_arena{allocating_arena_.load(std::memory_order_acquire)};
+        if (stop_token.stop_requested())
+            return;
+
+        if (allocating_arena == nullptr) {
+            allocating_arena_.wait(nullptr);
+            continue;
+        }
+
+        allocator_grow(*allocating_arena);
+
+        allocating_arena_.store(nullptr, std::memory_order_release);
+        allocating_arena_.notify_all();
+    } while(true); }
+
+    alignas(std::hardware_destructive_interference_size)
+    std::atomic<ArenaCore*> allocating_arena_{0};
+
+    std::atomic<bool> allocator_failed_{false};
+    std::error_code error_if_allocator_failed_;
+
+    static inline char stop_tag_; // black magic to wake the allocator_ in the destructor
+    std::jthread allocator_; // keep this as the last attribute
+};
+
+} // namespace foundation
+} // namespace goop_vtt
