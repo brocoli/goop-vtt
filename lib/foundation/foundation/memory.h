@@ -3,6 +3,7 @@
 #include <foundation/prelude.h>
 
 #include <atomic>
+#include <cassert>
 #include <cerrno>
 #include <cstddef>
 #include <expected>
@@ -167,13 +168,24 @@ private:
     friend class MemCentral;
 
 protected:
-    explicit ArenaCore(std::byte* data_ptr, std::size_t reserved_space, std::size_t headroom) :
+    explicit ArenaCore(
+        std::byte* data_ptr,
+        std::size_t reserved_space,
+        std::size_t headroom,
+        std::size_t chunk_size = 0,
+        std::size_t current_count = 0
+    ) :
         reserved_space_(reserved_space),
         headroom_(ceil_to_mult(headroom, mem_page_size())),
-        data_ptr_(data_ptr) {}
+        chunk_size_(chunk_size),
+        current_count_(current_count),
+        data_ptr_(data_ptr)
+    {}
 
     const std::size_t reserved_space_;
     const std::size_t headroom_;
+    const std::size_t chunk_size_;
+    std::size_t current_count_;
 
     std::size_t allocator_committed_at_last_request_{0};
     alignas(std::hardware_destructive_interference_size)
@@ -185,11 +197,14 @@ protected:
 };
 
 struct BulkKind {};
-
-template<typename T, std::size_t align = alignof(std::max_align_t)>
+template<typename T>
 struct PoolKind {};
 
-template<typename T, std::size_t align = alignof(std::max_align_t)>
+template<typename T, std::size_t align>
+requires
+    std::is_standard_layout_v<T> &&
+    std::is_default_constructible_v<T> &&
+    (align >= alignof(std::max_align_t))
 struct alignas(align) PoolChunk {
     T contents_;
     bool is_alive_{false};
@@ -219,16 +234,16 @@ public:
     Arena<BulkKind>(Arena<BulkKind>&& other) = delete;
     Arena<BulkKind>& operator=(Arena<BulkKind>&& other) = delete;
 
-    explicit Arena<BulkKind>(
-        std::byte* data_ptr,
-        std::size_t reserved_space = power_of_2(30),
-        std::size_t headroom = power_of_2(20)) :
-        super(data_ptr, reserved_space, headroom) {}
-
     ~Arena<BulkKind>() {}
 
 private:
     friend class MemCentral;
+
+    explicit Arena<BulkKind>(
+        std::byte* data_ptr,
+        std::size_t reserved_space,
+        std::size_t headroom
+    ) : super(data_ptr, reserved_space, headroom) {}
 
     void rewind() {
         super::allocator_cursor_.store(0, std::memory_order_relaxed);
@@ -238,31 +253,35 @@ private:
 
 // PoolKind: allocation size is fixed, and supports a freelist for block reuse
 // for component arrays, particles, etc...
-template<typename T, std::size_t align>
-class Arena<PoolKind<T, align>> : public ArenaCore {
+template<typename T>
+class Arena<PoolKind<T>> : public ArenaCore {
     using super = ArenaCore;
 
 public:
-    Arena<PoolKind<T, align>>(const Arena<PoolKind<T, align>>&) = delete;
-    Arena<PoolKind<T, align>>& operator=(const Arena<PoolKind<T, align>>&) = delete;
+    Arena<PoolKind<T>>(const Arena<PoolKind<T>>&) = delete;
+    Arena<PoolKind<T>>& operator=(const Arena<PoolKind<T>>&) = delete;
 
-    Arena<PoolKind<T, align>>(Arena<PoolKind<T, align>>&& other) = delete;
-    Arena<PoolKind<T, align>>& operator=(Arena<PoolKind<T, align>>&& other) = delete;
+    Arena<PoolKind<T>>(Arena<PoolKind<T>>&& other) = delete;
+    Arena<PoolKind<T>>& operator=(Arena<PoolKind<T>>&& other) = delete;
 
-    explicit Arena<PoolKind<T, align>>(
-        std::byte* data_ptr,
-        std::size_t count = 1,
-        std::size_t reserved_space = power_of_2(30)) :
-        super(data_ptr, reserved_space, 0),
-        count_(count) {}
-
-    ~Arena<PoolKind<T, align>>() {}
+    ~Arena<PoolKind<T>>() {
+        const std::size_t align{std::max(alignof(T), alignof(std::max_align_t))};
+        PoolChunk<T, align>* pool_chunks{reinterpret_cast<PoolChunk<T, align>*>(data_ptr_)};
+        for (std::size_t i{0}; i < current_count_; ++i) {
+            pool_chunks[i]->~PoolChunk<T, align>();
+        }
+    }
 
 private:
     friend class MemCentral;
 
-protected:
-    const std::size_t count_;
+    explicit Arena<PoolKind<T>>(
+        std::byte* data_ptr,
+        std::size_t reserved_space,
+        std::size_t headroom,
+        std::size_t chunk_size,
+        std::size_t current_count
+    ) : super(data_ptr, reserved_space, headroom, chunk_size, current_count) {}
 };
 
 class MemCentral final {
@@ -280,86 +299,12 @@ public:
 
         ArenaCore* expected{nullptr};
         allocating_arena_.compare_exchange_strong(
-            expected, // black magic: the pointer from stop_tag is never dereferenced
-            reinterpret_cast<ArenaCore*>(&stop_tag_),
+            expected, // (black magic) the pointer from allocator_stop_tag_ is never deref
+            reinterpret_cast<ArenaCore*>(&allocator_stop_tag_),
             std::memory_order_acq_rel
         );
         allocating_arena_.notify_all();
-
         allocator_.join();
-    }
-
-    [[nodiscard]] std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> new_bulk_arena(
-        std::size_t reserved_address_space,
-        std::size_t headroom = power_of_2(20)) {
-
-        headroom = ceil_to_mult(headroom, mem_page_size());
-        reserved_address_space = ceil_to_mult(reserved_address_space, headroom);
-
-        std::expected<std::byte*, std::error_code> data_ptr{mem_reserve(reserved_address_space)};
-        if (!data_ptr.has_value())
-            return std::unexpected(data_ptr.error());
-
-        // eagerly handle the first commit
-        const std::size_t initial_commit_size{std::min(reserved_address_space, 2*headroom)};
-        std::expected<void, std::error_code> initial_commit_result{mem_commit_with_prefault(
-            data_ptr.value(),
-            initial_commit_size
-        )};
-
-        if (!initial_commit_result.has_value()) {
-            mem_release(data_ptr.value(), reserved_address_space);
-            return std::unexpected(initial_commit_result.error());
-        }
-
-        std::unique_ptr<Arena<BulkKind>> arena{std::make_unique<Arena<BulkKind>>(
-            data_ptr.value(),
-            reserved_address_space,
-            headroom
-        )};
-
-        arena->allocator_committed_.store(initial_commit_size, std::memory_order_relaxed);
-
-        return arena;
-    }
-
-    template<typename T, std::size_t align = alignof(std::max_align_t)>
-    [[nodiscard]] std::expected<std::unique_ptr<Arena<PoolKind<T, align>>>, std::error_code>
-        new_pool_arena(std::size_t count) {
-
-        static_assert(
-            std::is_standard_layout_v<PoolChunk<T, align>>,
-            "T must be a standard-layout class"
-        );
-
-        const std::size_t chunk_size{sizeof(PoolChunk<T, align>)};
-        const std::size_t reserved_address_space{chunk_size*count};
-
-        std::expected<std::byte*, std::error_code> data_ptr{mem_reserve(reserved_address_space)};
-        if (!data_ptr.has_value())
-            return std::unexpected(data_ptr.error());
-
-        // pool arena is fixed size, so prefault everything immediately
-        const std::size_t initial_commit_size{reserved_address_space};
-        std::expected<void, std::error_code> initial_commit_result{mem_commit(
-            data_ptr.value(),
-            initial_commit_size
-        )};
-
-        if (!initial_commit_result.has_value()) {
-            mem_release(data_ptr.value(), reserved_address_space);
-            return std::unexpected(initial_commit_result.error());
-        }
-
-        std::unique_ptr<Arena<PoolKind<T, align>>> arena{std::make_unique<Arena<PoolKind<T, align>>>(
-            data_ptr.value(),
-            reserved_address_space,
-            count
-        )};
-
-        arena->allocator_committed_.store(initial_commit_size, std::memory_order_relaxed);
-
-        return arena;
     }
 
     // call ensure_arena_unused before destroying an arena to avoid breaking the allocator thread
@@ -378,8 +323,44 @@ public:
         } while(true);
     }
 
+    // Arena<BulkKind>
+
+    [[nodiscard]] std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code>
+    new_bulk_arena(std::size_t reserved_address_space, std::size_t headroom) {
+        headroom = ceil_to_mult(headroom, mem_page_size());
+        reserved_address_space = ceil_to_mult(reserved_address_space, headroom);
+
+        std::expected<std::byte*, std::error_code> data_ptr{mem_reserve(
+            reserved_address_space
+        )};
+        if (!data_ptr.has_value())
+            return std::unexpected(data_ptr.error());
+
+        // eagerly handle the first commit
+        const std::size_t initial_commit_size{std::min(reserved_address_space, 2 * headroom)};
+        std::expected<void, std::error_code> initial_commit_result{mem_commit_with_prefault(
+            data_ptr.value(),
+            initial_commit_size
+        )};
+
+        if (!initial_commit_result.has_value()) {
+            mem_release(data_ptr.value(), reserved_address_space);
+            return std::unexpected(initial_commit_result.error());
+        }
+
+        std::unique_ptr<Arena<BulkKind>> arena{new Arena<BulkKind>(
+            data_ptr.value(),
+            reserved_address_space,
+            headroom
+        )};
+
+        arena->allocator_committed_.store(initial_commit_size, std::memory_order_relaxed);
+
+        return arena;
+    }
+
     template<typename T>
-    [[nodiscard]] T* allocate_in_bulk(Arena<BulkKind>& arena, std::size_t count = 1) {
+    [[nodiscard]] T* allocate(Arena<BulkKind>& arena, const std::size_t count = 1) {
         constexpr const std::size_t min_align{alignof(std::max_align_t)};
 
         const std::size_t size_bytes{sizeof(T)*count};
@@ -391,20 +372,78 @@ public:
         std::expected<std::byte*, std::error_code> grow_allocate_result{
             grow_allocate(arena, size_bytes, align)
         };
-
         if (grow_allocate_result.has_value()) {
-            return static_cast<T*>(grow_allocate_result.value());
+            return reinterpret_cast<T*>(grow_allocate_result.value());
         }
+
+        // todo: decide on constructing the T objects here
 
         fatal_error("Allocation error");
         return nullptr;
     }
 
-    template<typename T, std::size_t align = alignof(std::max_align_t)>
-    [[nodiscard]] T* allocate_in_pool(Arena<PoolKind<T, align>>& arena) {
+    // Arena<PoolKind>
+
+    template<typename T>
+    [[nodiscard]] std::expected<std::unique_ptr<Arena<PoolKind<T>>>, std::error_code>
+    new_pool_arena(
+        const std::size_t initial_count,
+        const std::size_t reserved_count,
+        std::size_t headroom_count
+    ) {
+        if (initial_count > reserved_count) {
+            fatal_error("Asked for an initial count of pool object space bigger than the total capacity");
+        }
+
+        headroom_count = std::min(headroom_count, reserved_count - initial_count);
+
+        const std::size_t align{std::max(alignof(T), alignof(std::max_align_t))};
+        const std::size_t chunk_size{sizeof(PoolChunk<T, align>)};
+        const std::size_t reserved_address_space{chunk_size * reserved_count};
+
+        std::expected<std::byte*, std::error_code> data_ptr{mem_reserve(
+            reserved_address_space
+        )};
+        if (!data_ptr.has_value())
+            return std::unexpected(data_ptr.error());
+
+        std::size_t initial_commit_size{chunk_size * (initial_count + headroom_count)};
+        std::expected<void, std::error_code> initial_commit_result{mem_commit_with_prefault(
+            data_ptr.value(),
+            initial_commit_size
+        )};
+
+        if (!initial_commit_result.has_value()) {
+            mem_release(data_ptr.value(), reserved_address_space);
+            return std::unexpected(initial_commit_result.error());
+        }
+
+        std::unique_ptr<Arena<PoolKind<T>>> arena{new Arena<PoolKind<T>>(
+            data_ptr.value(),
+            reserved_address_space,
+            chunk_size * headroom_count,
+            chunk_size,
+            initial_count
+        )};
+
+        arena->allocator_committed_.store(initial_commit_size, std::memory_order_relaxed);
+
+        for (std::size_t offset{0}; offset < chunk_size * initial_count; offset += chunk_size) {
+            std::byte* chunk_address = arena->data_ptr_ + offset;
+            new(chunk_address) PoolChunk<T, align>{};
+        }
+
+        return arena;
+    }
+
+    template<typename T>
+    [[nodiscard]] T* allocate(Arena<PoolKind<T>>& arena) {
+        const std::size_t align{std::max(alignof(T), alignof(std::max_align_t))};
+
         PoolChunk<T, align>* data{reinterpret_cast<PoolChunk<T, align>>(arena.data_ptr_)};
 
-        for (PoolChunk<T, align>* i{0}; i < arena.count_ ; ++i) {
+        std::size_t i{0};
+        for (; i < arena.current_count_ ; ++i) {
             PoolChunk<T, align>* ith_chunk{data[i]};
 
             if (!ith_chunk->is_alive_) {
@@ -412,22 +451,60 @@ public:
                 return &ith_chunk->contents_;
             }
         }
+
+        const std::size_t arena_current_count_bytes = (arena.current_count_ * arena.chunk_size_);
+        if (arena_current_count_bytes >= arena.reserved_space_) {
+            fatal_error("Pool exhausted");
+        }
+
+        std::expected<std::byte*, std::error_code> grow_allocate_result{
+            grow_allocate(arena, arena.chunk_size_, align)
+        };
+        if (!grow_allocate_result.has_value()) {
+            fatal_error(
+                "Failed to grow Pool. Error code: {}",
+                grow_allocate_result.error()
+            );
+        }
+
+        assert(reinterpret_cast<std::byte*>(data[i]) == grow_allocate_result.value());
+
+        PoolChunk<T, align>* ith_chunk{new(data[i]) PoolChunk<T, align>{}};
+        ith_chunk->is_alive_ = true;
+        arena.current_count_++;
+
+        return &ith_chunk->contents_;
+    }
+
+    template<typename T>
+    void free(Arena<PoolKind<T>>& arena, T* pool_object) {
+        const std::size_t align{std::max(alignof(T), alignof(std::max_align_t))};
+        PoolChunk<T, align>* pool_chunk{reinterpret_cast<PoolChunk<T, align>>(pool_object)};
+
+        const std::byte* base{arena.data_ptr_};
+        const std::byte* object_bytes{reinterpret_cast<std::byte*>(pool_object)};
+        assert(
+            base <= object_bytes && object_bytes < base + (arena.chunk_size_ * arena.current_count_)
+        );
+
+        pool_chunk->~PoolChunk<T, align>();
+        new(pool_chunk) PoolChunk<T, align>{}; // sets is_alive_ to false;
     }
 
 private:
     std::expected<std::byte*, std::error_code> grow_allocate(
         ArenaCore& arena,
-        std::size_t size,
-        std::size_t align) {
-
+        std::size_t size_bytes,
+        std::size_t align
+    ) {
         const std::size_t reserved_space{arena.reserved_space_};
         const std::size_t cursor_old{arena.allocator_cursor_.load(std::memory_order_relaxed)};
         const std::size_t padded_cursor{(cursor_old + align - 1) & ~(align - 1)};
 
-        if (reserved_space < padded_cursor || reserved_space - padded_cursor < size)
+        if (reserved_space < padded_cursor || reserved_space - padded_cursor < size_bytes)
             return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
 
-        const std::size_t cursor_new{padded_cursor + size};
+        const std::size_t cursor_new{padded_cursor + size_bytes};
 
         arena.allocator_cursor_.store(cursor_new, std::memory_order_relaxed);
 
@@ -546,7 +623,10 @@ private:
     std::atomic<bool> allocator_failed_{false};
     std::error_code error_if_allocator_failed_;
 
-    static inline char stop_tag_; // black magic to wake the allocator_ in the destructor
+    struct alignas(ArenaCore*) {
+        std::byte padding_[sizeof(void*)];
+    } static inline allocator_stop_tag_{}; // black magic to wake the allocator_ in the destructor
+
     std::jthread allocator_; // keep this as the last attribute
 };
 

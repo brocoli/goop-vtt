@@ -1,4 +1,3 @@
-
 ## LICENSE
 
 Copyright (c) 2026 Lune Felipe Angelini
