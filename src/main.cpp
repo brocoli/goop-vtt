@@ -1,8 +1,8 @@
 #include <foundation/memory.h>
 
-using goop_vtt::foundation::MemCentral;
+using goop::foundation::MemCentral;
 
-namespace goop_vtt {
+namespace goop {
 namespace foundation {
 
 MemCentral* g_MemCentral{nullptr};
@@ -19,15 +19,11 @@ void destroy_globals()
     delete foundation::g_MemCentral;
 }
 
-} // namespace goop_vtt
+} // namespace goop
 
 int main() {
-    goop_vtt::create_globals();
+    goop::create_globals();
 
-
-
-    
-    
-    goop_vtt::destroy_globals();
+    goop::destroy_globals();
     return 0;
 }

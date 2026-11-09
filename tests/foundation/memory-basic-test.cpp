@@ -1,0 +1,323 @@
+// memory-test.cpp - Catch2 tests for goop memory arena system using only public API
+#include <foundation/memory.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+using namespace goop;
+using namespace goop::foundation;
+
+namespace {
+
+TEST_CASE(
+    "MemCentral construction and teardown",
+    "[memory]"
+) {
+    MemCentral mc{};
+}
+
+TEST_CASE(
+    "Arena<BulkKind>: Allocate one",
+    "[BulkKind][Arena][memory][usage_example]"
+) {
+    static constexpr std::size_t CONTENT_VALUE{3};
+
+    struct PoD {
+        std::size_t contents_{CONTENT_VALUE};
+    };
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
+        mc.new_bulk_arena(1024, 64)
+    };
+    REQUIRE(result.has_value());
+
+    Arena<BulkKind>& bulk_arena = *result.value().get();
+
+    PoD* pod{mc.allocate<PoD>(bulk_arena)};
+
+    REQUIRE(pod != nullptr);
+
+    CHECK(pod->contents_ == CONTENT_VALUE);
+}
+
+TEST_CASE(
+    "Arena<BulkKind>: Allocate many at once",
+    "[BulkKind][Arena][memory][usage_example]"
+) {
+    struct PoD {
+        PoD(std::size_t contents, char some_char = 'b') :
+            contents_(contents),
+            some_char_(some_char)
+        {}
+
+        std::size_t contents_;
+        char some_char_;
+    };
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
+        mc.new_bulk_arena(2048, 512)
+    };
+    REQUIRE(result.has_value());
+
+    Arena<BulkKind>& bulk_arena = *result.value().get();
+
+    PoD* pods{mc.allocate_many<PoD>(
+        bulk_arena,
+        2,
+        arglist_rep<3>(7),
+        arglist(0, 'a'),
+        9,
+        arglist(5),
+        arglist_rep<2>(1, 'z')
+    )};
+
+    REQUIRE(pods != nullptr);
+
+    CHECK(pods[0].contents_ == 2);
+    CHECK(pods[0].some_char_ == 'b');
+    CHECK(pods[1].contents_ == 7);
+    CHECK(pods[1].some_char_ == 'b');
+    CHECK(pods[2].contents_ == 7);
+    CHECK(pods[2].some_char_ == 'b');
+    CHECK(pods[3].contents_ == 7);
+    CHECK(pods[3].some_char_ == 'b');
+    CHECK(pods[4].contents_ == 0);
+    CHECK(pods[4].some_char_ == 'a');
+    CHECK(pods[5].contents_ == 9);
+    CHECK(pods[5].some_char_ == 'b');
+    CHECK(pods[6].contents_ == 5);
+    CHECK(pods[5].some_char_ == 'b');
+    CHECK(pods[7].contents_ == 1);
+    CHECK(pods[7].some_char_ == 'z');
+    CHECK(pods[8].contents_ == 1);
+    CHECK(pods[8].some_char_ == 'z');
+}
+
+TEST_CASE(
+    "Arena<BulkKind>: Sequential allocations are contiguous",
+    "[BulkKind][Arena][memory]"
+) {
+    static constexpr std::size_t COUNT{7};
+
+    struct PoD {
+        PoD(std::size_t contents) : contents_(contents) {}
+        std::size_t contents_;
+    };
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
+        mc.new_bulk_arena(2048, 512)
+    };
+    REQUIRE(result.has_value());
+
+    Arena<BulkKind>& bulk_arena = *result.value().get();
+
+    PoD* pods{nullptr};
+
+    for (std::size_t i{0} ; i < COUNT ; ++i) {
+        PoD* pod{mc.allocate<PoD>(bulk_arena, i)};
+
+        REQUIRE(pod != nullptr);
+
+        CHECK(pod->contents_ == i);
+
+        if (pods != nullptr)
+            continue;
+
+        pods = pod;
+    }
+
+    for (std::size_t i{0} ; i < COUNT ; ++i) {
+        CHECK(pods[i].contents_ == i);
+    }
+}
+
+TEST_CASE(
+    "Arena<BulkKind>: Rewind doesn't clear memory, but allows allocating on top of old memory",
+    "[BulkKind][Arena][memory][usage_example]"
+) {
+    static constexpr std::size_t COUNT_BEFORE{7};
+    static constexpr std::size_t COUNT_AFTER{4};
+    static constexpr std::size_t CONTENT_VALUE_BEFORE{3};
+    static constexpr std::size_t CONTENT_VALUE_AFTER{3};
+
+    struct PoD {
+        PoD(std::size_t contents) : contents_(contents) {}
+        std::size_t contents_;
+    };
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
+        mc.new_bulk_arena(1024, 64)
+    };
+    REQUIRE(result.has_value());
+
+    Arena<BulkKind>& bulk_arena = *result.value().get();
+
+    PoD* pods{mc.allocate_many<PoD>(
+        bulk_arena,
+        arglist_rep<COUNT_BEFORE>(CONTENT_VALUE_BEFORE)
+    )};
+    REQUIRE(pods != nullptr);
+
+    std::size_t i{0};
+    for (; i < COUNT_BEFORE ; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
+    }
+
+    mc.rewind(bulk_arena);
+
+    for (i = 0 ; i < COUNT_BEFORE ; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
+    }
+
+    pods = mc.allocate_many<PoD>(
+        bulk_arena,
+        arglist_rep<COUNT_AFTER>(CONTENT_VALUE_AFTER)
+    );
+
+    for (i = 0 ; i < COUNT_AFTER ; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE_AFTER);
+    }
+
+    for (; i < COUNT_BEFORE ; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
+    }
+}
+
+TEST_CASE(
+    "Arena<PoolKind<T>>: Allocate one",
+    "[PoolKind][Arena][memory][usage_example]"
+) {
+    static constexpr std::size_t CONTENT_VALUE{3};
+
+    struct PoD {
+        std::size_t contents_{CONTENT_VALUE};
+    };
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<PoolKind<PoD>>>, std::error_code> result{
+        mc.new_pool_arena<PoD>(128, 4)
+    };
+    REQUIRE(result.has_value());
+
+    Arena<PoolKind<PoD>>& pool_arena = *result.value().get();
+
+    PoD* pod{mc.allocate(pool_arena)};
+
+    REQUIRE(pod != nullptr);
+
+    CHECK(pod->contents_ == CONTENT_VALUE);
+}
+
+TEST_CASE(
+    "Arena<PoolKind<T>>: Allocate many at once",
+    "[Poolind][Arena][memory][usage_example]"
+) {
+    struct PoD {
+        PoD(std::size_t contents, char some_char = 'b') :
+            contents_(contents),
+            some_char_(some_char)
+        {}
+
+        std::size_t contents_;
+        char some_char_;
+    };
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<PoolKind<PoD>>>, std::error_code> result{
+        mc.new_pool_arena<PoD>(128, 16)
+    };
+    REQUIRE(result.has_value());
+
+    Arena<PoolKind<PoD>>& pool_arena = *result.value().get();
+
+    ArenaPoolSpan<PoD> pods{mc.allocate_many_contiguous<PoD>(
+        pool_arena,
+        2,
+        arglist_rep<3>(7),
+        arglist(0, 'a'),
+        9,
+        arglist(5),
+        arglist_rep<2>(1, 'z')
+    )};
+
+    REQUIRE(pods.size() == 9);
+
+    CHECK(pods[0].contents_ == 2);
+    CHECK(pods[0].some_char_ == 'b');
+    CHECK(pods[1].contents_ == 7);
+    CHECK(pods[1].some_char_ == 'b');
+    CHECK(pods[2].contents_ == 7);
+    CHECK(pods[2].some_char_ == 'b');
+    CHECK(pods[3].contents_ == 7);
+    CHECK(pods[3].some_char_ == 'b');
+    CHECK(pods[4].contents_ == 0);
+    CHECK(pods[4].some_char_ == 'a');
+    CHECK(pods[5].contents_ == 9);
+    CHECK(pods[5].some_char_ == 'b');
+    CHECK(pods[6].contents_ == 5);
+    CHECK(pods[5].some_char_ == 'b');
+    CHECK(pods[7].contents_ == 1);
+    CHECK(pods[7].some_char_ == 'z');
+    CHECK(pods[8].contents_ == 1);
+    CHECK(pods[8].some_char_ == 'z');
+}
+
+TEST_CASE(
+    "Arena<PoolKind<T>>: Free and allocate memory reuse",
+    "[PoolKind][Arena][memory][usage_example]"
+) {
+    static constexpr std::size_t COUNT{7};
+    static constexpr std::size_t CONTENT_VALUE{3};
+    static constexpr std::size_t OTHER_CONTENT_VALUE{9};
+
+    struct PoD {
+        PoD(std::size_t contents) : contents_(contents) {}
+        std::size_t contents_;
+    };
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<PoolKind<PoD>>>, std::error_code> result{
+        mc.new_pool_arena<PoD>(128, 8)
+    };
+    REQUIRE(result.has_value());
+
+    Arena<PoolKind<PoD>>& pool_arena = *result.value().get();
+
+    ArenaPoolSpan<PoD> pods{mc.allocate_many_contiguous<PoD>(
+        pool_arena,
+        arglist_rep<COUNT>(CONTENT_VALUE)
+    )};
+
+    for (std::size_t i{0} ; i < COUNT ; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE);
+    }
+
+    mc.free(pool_arena, pods[2]);
+    mc.free(pool_arena, pods[5]);
+
+    PoD* other1{mc.allocate(pool_arena, OTHER_CONTENT_VALUE)};
+    PoD* other2{mc.allocate(pool_arena, OTHER_CONTENT_VALUE)};
+
+    CHECK(other1->contents_ == OTHER_CONTENT_VALUE);
+    CHECK(other2->contents_ == OTHER_CONTENT_VALUE);
+
+    CHECK(pods[0].contents_ == CONTENT_VALUE);
+    CHECK(pods[1].contents_ == CONTENT_VALUE);
+    CHECK(pods[2].contents_ == OTHER_CONTENT_VALUE);
+    CHECK(pods[3].contents_ == CONTENT_VALUE);
+    CHECK(pods[4].contents_ == CONTENT_VALUE);
+    CHECK(pods[5].contents_ == OTHER_CONTENT_VALUE);
+    CHECK(pods[6].contents_ == CONTENT_VALUE);
+}
+
+} // namespace <anonymous>

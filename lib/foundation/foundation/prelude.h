@@ -3,18 +3,131 @@
 #include <fmt/core.h>
 
 #include <cstdlib>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 
-namespace goop_vtt {
-namespace foundation {
+namespace goop {
 
-} // namespace foundation
+// Math
 
-template <typename... Args>
+[[nodiscard]] inline constexpr std::size_t power_of_2(std::size_t n) {
+    return std::size_t{1} << n;
+}
+
+[[nodiscard]] inline constexpr std::size_t ceil_to_mult(std::size_t size, std::size_t multiple) {
+    return ((size + multiple - 1) / multiple) * multiple;
+}
+
+// Error Handling
+
+template<typename... Args>
 [[noreturn]] inline void fatal_error(fmt::format_string<Args...> format, Args&&... args) {
     fmt::print(stderr, format, std::forward<Args>(args)...);
     fmt::print(stderr, "\n");
     std::abort();
 }
 
-} // namespace goop_vtt
+// Variadic Template and Constructor Utilities
+
+template<std::size_t repeat_count, typename... Args>
+struct ArgsRepPack {
+    std::tuple<Args&&...> tuple_;
+};
+
+template<typename... Args>
+constexpr ArgsRepPack<1, Args...> arglist(Args&&... args) {
+    return {std::forward_as_tuple(std::forward<Args>(args)...)};
+}
+
+template<std::size_t repeat_count, typename... Args>
+constexpr ArgsRepPack<repeat_count, Args...> arglist_rep(Args&&... args) {
+    return {std::forward_as_tuple(std::forward<Args>(args)...)};
+}
+
+namespace {
+    template<typename>
+    inline constexpr bool is_args_pack_v{false};
+
+    template<std::size_t repeat_count, typename... Args>
+    inline constexpr bool is_args_pack_v<ArgsRepPack<repeat_count, Args...>>{true};
+
+    template<typename T, typename>
+    inline constexpr bool is_pack_constructible_v{false};
+
+    template<typename T, std::size_t repeat_count, typename... Args>
+    inline constexpr bool is_pack_constructible_v<T, ArgsRepPack<repeat_count, Args...>>{
+        std::conditional_t<
+            repeat_count == 1,
+            std::is_constructible<T, Args&&...>,
+            std::is_constructible<T, Args&...>
+        >::value
+    };
+
+    template<typename T, typename U>
+    inline constexpr bool is_constructible_from_arg_or_args_pack_v{
+        is_args_pack_v<std::decay_t<U>>
+            ? is_pack_constructible_v<T, std::decay_t<U>>
+            : std::is_constructible_v<T, U>
+    };
+} // namespace <anonymous>
+
+template<typename T, typename... Args>
+concept constructible_from_arg_or_args_pack
+    = (is_constructible_from_arg_or_args_pack_v<T, Args> && ...);
+
+template<typename>
+inline constexpr std::size_t repeat_count_v{1};
+
+template<std::size_t repeat_count, typename... Args>
+inline constexpr std::size_t repeat_count_v<ArgsRepPack<repeat_count, Args...>>{repeat_count};
+
+template<typename... ArgsRepPacks>
+inline constexpr std::size_t args_packs_count_v{
+    (... + repeat_count_v<std::decay_t<ArgsRepPacks>>)
+};
+
+template<std::size_t flat_index, std::size_t... nested_index_counts>
+constexpr std::size_t find_nested_index_from_flat_index() {
+    constexpr std::size_t nested_counts[] = {nested_index_counts...};
+
+    std::size_t flat_i{flat_index};
+    std::size_t nested_i{0};
+
+    for (std::size_t nested_count : nested_counts) {
+        if (flat_i < nested_count)
+            break;
+
+        flat_i -= nested_count;
+        ++nested_i;
+    }
+
+    return nested_i;
+}
+
+template<typename T, typename U>
+T ctor_from_arg_or_args_pack(U&& u) {
+    using DecayedU = std::decay_t<U>;
+
+    if constexpr (is_args_pack_v<DecayedU>) {
+        if constexpr (!is_pack_constructible_v<T, DecayedU>) {
+            static_assert(false, "Bad arguments received in an arglist or arglist_rep.");
+        } else if constexpr (repeat_count_v<DecayedU> == 1) {
+            return std::make_from_tuple<T>(std::move(u.tuple_));
+        } else {
+            return std::make_from_tuple<T>(u.tuple_);
+        }
+    } else {
+        static_assert(std::is_constructible_v<T, U>, "Bad argument received.");
+        return T(std::forward<U>(u));
+    }
+}
+
+// Misc
+
+constexpr std::byte* invalid_pointer_backing() {
+    static std::byte s_invalid_content_;
+    return &s_invalid_content_;
+}
+
+} // namespace goop

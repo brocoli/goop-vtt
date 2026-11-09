@@ -47,6 +47,9 @@
 # Debug information files
 *.dwo
 
+# Local GenAI memory
+*.local.md
+
 # project-ignored folders
 build/
 .cache/

@@ -12,6 +12,14 @@
                 "set print pretty on",
                 "set print object on"
             ]
+        },
+        {
+            "name": "GoopVTT - Run Tests",
+            "type": "gdb",
+            "request": "launch",
+            "target": "${workspaceFolder}/build/bin/tests",
+            "cwd": "${workspaceFolder}",
+            "gdbpath": "/usr/bin/gdb"
         }
     ]
 }
