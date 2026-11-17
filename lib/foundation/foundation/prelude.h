@@ -5,7 +5,6 @@
 #include <cstdlib>
 #include <tuple>
 #include <type_traits>
-#include <utility>
 
 namespace goop {
 
@@ -22,7 +21,7 @@ namespace goop {
 // Error Handling
 
 template<typename... Args>
-[[noreturn]] inline void fatal_error(fmt::format_string<Args...> format, Args&&... args) {
+[[noreturn]] inline void die(fmt::format_string<Args...> format, Args&&... args) {
     fmt::print(stderr, format, std::forward<Args>(args)...);
     fmt::print(stderr, "\n");
     std::abort();
@@ -124,6 +123,11 @@ T ctor_from_arg_or_args_pack(U&& u) {
 }
 
 // Misc
+
+template<typename T, typename U>
+constexpr T* launder_cast(U* p) {
+    return std::launder(reinterpret_cast<T*>(p));
+}
 
 constexpr std::byte* invalid_pointer_backing() {
     static std::byte s_invalid_content_;

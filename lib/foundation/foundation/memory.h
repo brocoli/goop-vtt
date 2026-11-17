@@ -3,7 +3,6 @@
 #include <foundation/prelude.h>
 
 #include <atomic>
-#include <cassert>
 #include <cerrno>
 #include <cstddef>
 #include <expected>
@@ -56,7 +55,7 @@ inline void prefault(std::byte* data_ptr, std::size_t total_size) {
     const std::size_t step_bytes{mem_page_size()};
     for (std::size_t offset_bytes{0}; offset_bytes < total_size; offset_bytes += step_bytes)
     {
-        *reinterpret_cast<volatile std::byte*>(data_ptr + offset_bytes) = std::byte{0};
+        *launder_cast<volatile std::byte>(data_ptr + offset_bytes) = std::byte{0};
     }
 }
 
@@ -158,7 +157,9 @@ constexpr std::size_t validate_and_get_total_ctor_calls() {
 }
 
 template<typename T, std::size_t total_ctors, typename... ArgsRepPacks>
-requires constructible_from_arg_or_args_pack<T, ArgsRepPacks...>
+requires
+    constructible_from_arg_or_args_pack<T, ArgsRepPacks...> &&
+    std::is_trivially_destructible_v<T> // prevent placement new[] from allocating a cookie
 T* allocate_many_construct_contiguous(std::byte* data_ptr, ArgsRepPacks&&... args_packs) {
     std::tuple<ArgsRepPacks&&...> tup{std::forward_as_tuple(
         std::forward<ArgsRepPacks>(args_packs)...
@@ -174,6 +175,37 @@ T* allocate_many_construct_contiguous(std::byte* data_ptr, ArgsRepPacks&&... arg
             >(std::move(tup)))...
         };
     }(std::make_index_sequence<total_ctors>{});
+}
+
+template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
+requires (align >= std::max(alignof(T), alignof(void*)))
+struct alignas(align) ContentChunk {
+    template<typename... Args>
+    explicit ContentChunk<T, align>(Args... args) {
+        std::construct_at(reinterpret_cast<T*>(contents_), std::forward<Args>(args)...);
+    }
+
+    ContentChunk<T, align>* next_{nullptr};
+    std::byte contents_[sizeof(T)];
+};
+
+template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
+T* contents_from_chunk(ContentChunk<T, align>* chunk) {
+    return launder_cast<T>(chunk->contents_);
+}
+
+template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
+ContentChunk<T, align>* chunk_from_contents(T* chunk_contents) {
+    using ChunkT = ContentChunk<T, align>;
+    return launder_cast<ContentChunk<T, align>>(
+        reinterpret_cast<std::byte*>(chunk_contents) - offsetof(ChunkT, contents_)
+    );
+}
+
+template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
+constexpr ContentChunk<T, align>* get_invalid_chunk() {
+    // no launder, you can't dereference an invalid chunk
+    return reinterpret_cast<ContentChunk<T, align>*>(invalid_pointer_backing());
 }
 
 } // namespace <anonymous>
@@ -227,8 +259,7 @@ struct PoolKind {};
 // for event queues and other fast producer/consumer patterns where data becomes stale quickly
 struct RingKind {};
 
-// supports arbitrary-size allocs, growing commits, and stack rewind.
-// for general-purpose data and scratch arenas that span deep calls
+template<std::size_t align = alignof(std::max_align_t)>
 struct StackKind {};
 
 template<typename ArenaKind>
@@ -247,8 +278,6 @@ public:
     Arena<BulkKind>(Arena<BulkKind>&& other) = delete;
     Arena<BulkKind>& operator=(Arena<BulkKind>&& other) = delete;
 
-    ~Arena<BulkKind>() {}
-
 private:
     friend class MemCentral;
 
@@ -266,44 +295,6 @@ private:
 
 // PoolKind: allocation size is fixed, and supports a freelist for block reuse.
 // for component arrays, particles, etc...
-template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
-requires
-    std::is_standard_layout_v<T> &&
-    (align >= std::max(alignof(T), alignof(void*)))
-struct alignas(align) PoolChunk {
-    template<typename... Args>
-    explicit PoolChunk<T, align>(Args... args) : contents_(args...) {}
-
-    T contents_;
-    PoolChunk<T, align>* next_free_{nullptr};
-};
-
-template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
-class ArenaPoolSpan {
-public:
-    ArenaPoolSpan(T& first_content, std::size_t span_size) :
-        base_(reinterpret_cast<PoolChunk<T, align>*>(&first_content)),
-        size_(span_size) {
-    }
-
-    T& operator[](std::size_t i) const {
-        return base_[i].contents_;
-    }
-
-    std::size_t size() const {
-        return size_;
-    }
-
-private:
-    PoolChunk<T, align>*const base_;
-    std::size_t size_{0};
-};
-
-template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
-PoolChunk<T, align>* get_invalid_chunk() {
-    return reinterpret_cast<PoolChunk<T, align>*>(invalid_pointer_backing());
-}
-
 template<typename T, std::size_t align>
 class Arena<PoolKind<T, align>> : public ArenaCore {
     using super = ArenaCore;
@@ -316,9 +307,9 @@ public:
     Arena<PoolKind<T, align>>& operator=(Arena<PoolKind<T, align>>&& other) = delete;
 
     ~Arena<PoolKind<T, align>>() {
-        PoolChunk<T, align>* pool_chunks{reinterpret_cast<PoolChunk<T, align>*>(data_ptr_)};
+        ContentChunk<T, align>* pool_chunks{launder_cast<ContentChunk<T, align>>(data_ptr_)};
         for (std::size_t i{0}; i < current_count_; ++i) {
-            pool_chunks[i].~PoolChunk<T, align>();
+            pool_chunks[i].~ContentChunk<T, align>();
         }
     }
 
@@ -335,11 +326,56 @@ private:
     const std::size_t chunk_size_;
     std::size_t current_count_{0};
 
-    PoolChunk<T, align>* freelist_{get_invalid_chunk<T, align>()};
+    ContentChunk<T, align>* freelist_{get_invalid_chunk<T, align>()};
+};
+
+template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
+class ArenaPoolSpan {
+public:
+    ArenaPoolSpan(T& first_content, std::size_t span_size) :
+        base_(chunk_from_contents(&first_content)),
+        size_(span_size) {
+    }
+
+    T& operator[](std::size_t i) const {
+        return *contents_from_chunk(&base_[i]);
+    }
+
+    std::size_t size() const {
+        return size_;
+    }
+
+private:
+    ContentChunk<T, align>*const base_;
+    std::size_t size_{0};
+};
+
+// StackKind: supports arbitrary-size allocationss, growing commits, and per-chunk stack rewind.
+// for general-purpose data and scratch arenas that span deep calls
+template<std::size_t align>
+class Arena<StackKind<align>> : public ArenaCore {
+    using super = ArenaCore;
+
+public:
+    Arena<StackKind<align>>(const Arena<StackKind<align>>&) = delete;
+    Arena<StackKind<align>>& operator=(const Arena<StackKind<align>>&) = delete;
+
+    Arena<StackKind<align>>(Arena<StackKind<align>>&& other) = delete;
+    Arena<StackKind<align>>& operator=(Arena<StackKind<align>>&& other) = delete;
+
+private:
+    friend class MemCentral;
+
+    explicit Arena<StackKind<align>>(
+        std::byte* data_ptr,
+        std::size_t reserved_space,
+        std::size_t headroom
+    ) : super(data_ptr, reserved_space, headroom) {}
+
+    ContentChunk<void, align>* top_{get_invalid_chunk<void, align>()};
 };
 
 // MemCentral : main object that does operations on Arenas of all kinds.
-
 class MemCentral final {
 public:
     explicit MemCentral() : allocator_(std::bind_front(&MemCentral::allocator_run, this)) {}
@@ -355,7 +391,7 @@ public:
 
         ArenaCore* expected{nullptr};
         allocating_arena_.compare_exchange_strong(
-            expected, // (black magic) the pointer from allocator_stop_tag_ is never deref
+            expected, // black magic: &allocator_stop_tag_ is never dereferenced
             reinterpret_cast<ArenaCore*>(&allocator_stop_tag_),
             std::memory_order_acq_rel
         );
@@ -381,7 +417,6 @@ public:
     }
 
     // Arena<BulkKind>
-
     [[nodiscard]] std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code>
     new_bulk_arena(std::size_t reserved_address_space, std::size_t headroom) {
         headroom = ceil_to_mult(headroom, mem_page_size());
@@ -422,14 +457,16 @@ public:
             grow_allocate(arena, sizeof(T), alignof(T))
         };
         if (!grow_allocate_result.has_value()) {
-            fatal_error("Allocation error");
+            die("Allocation error");
         }
 
         return new(grow_allocate_result.value()) T(args...);
     }
 
     template<typename T, typename... ArgsRepPacks>
-    requires constructible_from_arg_or_args_pack<T, ArgsRepPacks...>
+    requires
+        constructible_from_arg_or_args_pack<T, ArgsRepPacks...> &&
+        std::is_trivially_destructible_v<T> // prevent placement new[] from allocating a cookie
     [[nodiscard]] T* allocate_many(Arena<BulkKind>& arena, ArgsRepPacks&&... args_packs) {
         constexpr std::size_t total_ctor_calls{validate_and_get_total_ctor_calls<ArgsRepPacks...>()};
 
@@ -437,7 +474,7 @@ public:
             grow_allocate(arena, sizeof(T)*total_ctor_calls, alignof(T))
         };
         if (!grow_allocate_result.has_value()) {
-            fatal_error("Allocation error");
+            die("Allocation error");
         }
 
         return allocate_many_construct_contiguous<T, total_ctor_calls>(
@@ -451,7 +488,6 @@ public:
     }
 
     // Arena<PoolKind<T>>
-
     template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
     [[nodiscard]] std::expected<std::unique_ptr<Arena<PoolKind<T, align>>>, std::error_code>
     new_pool_arena(
@@ -460,7 +496,7 @@ public:
     ) {
         headroom_count = std::min(headroom_count, reserved_count);
 
-        const std::size_t chunk_size{sizeof(PoolChunk<T, align>)};
+        const std::size_t chunk_size{sizeof(ContentChunk<T, align>)};
         const std::size_t reserved_address_space{chunk_size * reserved_count};
 
         std::expected<std::byte*, std::error_code> data_ptr{mem_reserve(
@@ -498,33 +534,35 @@ public:
         typename... Args
     >
     [[nodiscard]] T* allocate(Arena<PoolKind<T, align>>& arena, Args... args) {
-        PoolChunk<T, align>* suspected_free{arena.freelist_};
+        ContentChunk<T, align>* suspected_free{arena.freelist_};
 
         if (suspected_free != get_invalid_chunk<T, align>()) {
-            arena.freelist_ = suspected_free->next_free_;
+            arena.freelist_ = suspected_free->next_;
 
-            suspected_free->next_free_ = nullptr;
-            suspected_free->contents_.~T();
+            suspected_free->next_ = nullptr;
+            std::destroy_at(contents_from_chunk(suspected_free));
 
-            return new(&suspected_free->contents_) T(args...);
+            return new(suspected_free->contents_) T(args...);
         }
 
         const std::size_t arena_current_count_bytes = (arena.current_count_ * arena.chunk_size_);
         if (arena_current_count_bytes >= arena.reserved_space_) {
-            fatal_error("Pool exhausted");
+            die("Pool exhausted");
         }
 
         std::expected<std::byte*, std::error_code> grow_allocate_result{
             grow_allocate(arena, arena.chunk_size_, align)
         };
         if (!grow_allocate_result.has_value()) {
-            fatal_error("Failed to grow Pool.");
+            die("Failed to grow Pool.");
         }
 
-        PoolChunk<T, align>* chunk{new(grow_allocate_result.value()) PoolChunk<T, align>(args...)};
+        ContentChunk<T, align>* chunk{
+            new(grow_allocate_result.value()) ContentChunk<T, align>(args...)
+        };
         arena.current_count_++;
 
-        return &chunk->contents_;
+        return contents_from_chunk(chunk);
     }
 
     // note: allocate_many_contiguous never reuses chunks from the freelist
@@ -534,12 +572,14 @@ public:
         typename T,
         std::size_t align = std::max(alignof(T), alignof(void*)),
         typename... ArgsRepPacks
-    > requires constructible_from_arg_or_args_pack<T, ArgsRepPacks...>
+    > requires
+        constructible_from_arg_or_args_pack<T, ArgsRepPacks...> &&
+        std::is_trivially_destructible_v<T> // prevent placement new[] from allocating a cookie
     [[nodiscard]] ArenaPoolSpan<T, align> allocate_many_contiguous(
         Arena<PoolKind<T, align>>& arena,
         ArgsRepPacks&&... args_packs
     ) {
-        using ChunkT = PoolChunk<T, align>;
+        using ChunkT = ContentChunk<T, align>;
         constexpr std::size_t total_ctor_calls{validate_and_get_total_ctor_calls<ArgsRepPacks...>()};
 
         std::expected<std::byte*, std::error_code> grow_allocate_result{
@@ -550,26 +590,29 @@ public:
             )
         };
         if (!grow_allocate_result.has_value()) {
-            fatal_error("Allocation error");
+            die("Allocation error");
         }
 
         arena.current_count_ += total_ctor_calls;
-        return ArenaPoolSpan(allocate_many_construct_contiguous<ChunkT, total_ctor_calls>(
-            grow_allocate_result.value(),
-            args_packs...
-        )->contents_, total_ctor_calls);
+        return ArenaPoolSpan(*contents_from_chunk(
+            allocate_many_construct_contiguous<ChunkT, total_ctor_calls>(
+                grow_allocate_result.value(),
+                args_packs...
+            )
+        ), total_ctor_calls);
     }
 
     template<typename T, std::size_t align = std::max(alignof(T), alignof(void*))>
     void free(Arena<PoolKind<T, align>>& arena, T& pool_object) {
-        PoolChunk<T, align>* pool_chunk{reinterpret_cast<PoolChunk<T, align>*>(&pool_object)};
+        ContentChunk<T, align>* pool_chunk{chunk_from_contents(&pool_object)};
 
         const std::byte* base{arena.data_ptr_};
         const std::byte* object_bytes{reinterpret_cast<std::byte*>(pool_chunk)};
-        assert(base <= object_bytes);
-        assert(object_bytes < base + (arena.chunk_size_ * arena.current_count_));
+        if(object_bytes < base || base + (arena.chunk_size_ * arena.current_count_) <= object_bytes) {
+            die("Trying to free a ContentChunk outside of the pool's constructed range");
+        }
 
-        pool_chunk->next_free_ = arena.freelist_;
+        pool_chunk->next_ = arena.freelist_;
         arena.freelist_ = pool_chunk;
     }
 

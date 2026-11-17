@@ -3,23 +3,18 @@
     "configurations": [
         {
             "name": "GoopVTT - Debug",
-            "type": "gdb",
+            "type": "lldb",
             "request": "launch",
-            "target": "${command:cmake.launchTargetPath}",
-            "cwd": "${workspaceFolder}",
-            "gdbpath": "/usr/bin/gdb",
-            "autorun": [
-                "set print pretty on",
-                "set print object on"
-            ]
+            "program": "${command:cmake.launchTargetPath}",
+            "cwd": "${workspaceFolder}"
         },
         {
             "name": "GoopVTT - Run Tests",
-            "type": "gdb",
+            "type": "lldb",
             "request": "launch",
-            "target": "${workspaceFolder}/build/bin/tests",
-            "cwd": "${workspaceFolder}",
-            "gdbpath": "/usr/bin/gdb"
+            "program": "${command:cmake.buildDirectory}/bin/tests",
+            "args": [],
+            "cwd": "${workspaceFolder}"
         }
     ]
 }

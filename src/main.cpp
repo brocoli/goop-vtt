@@ -24,6 +24,8 @@ void destroy_globals()
 int main() {
     goop::create_globals();
 
+    // TODO
+
     goop::destroy_globals();
     return 0;
 }
