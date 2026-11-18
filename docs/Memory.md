@@ -19,7 +19,9 @@ Imporant features of `MemCentral`:
   - Component pools
   - Particles
 - **Arena<RingKind>**: TODO
-- **Arena<StackKind>**: TODO
+- **Arena<StackKind>**: Stacks heterogenous objects. Doesn't support decommitting the memory, but objects can be popped from the top of the stack, though the application needs to either know the type of object stored at the top to do so. Some example use cases are:
+  - Scratch arenas for local processing
+  - General-purpose memory like traditional heap memory
 
 ## User-Facing API
 
