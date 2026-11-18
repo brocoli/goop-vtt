@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 # GoopVTT Foundation Library
 add_library(goop-foundation INTERFACE)
@@ -22,24 +23,34 @@ if(MSVC)
 endif()
 
 ## external dependencies
-add_subdirectory(extern/fmt)
+add_subdirectory(extern/fmt EXCLUDE_FROM_ALL)
 target_link_libraries(goop-foundation INTERFACE fmt::fmt)
 
 # GoopVTT Draft Executable
-add_executable(goop src/main.cpp)
+add_executable(${PROJECT_NAME} src/main.cpp)
+target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 
-target_compile_features(goop PRIVATE cxx_std_23)
-target_link_libraries(goop PRIVATE goop-foundation)
+## external dependencies
+find_package(Vulkan REQUIRED)
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+add_subdirectory(extern/SDL EXCLUDE_FROM_ALL)
+target_link_libraries(${PROJECT_NAME} PRIVATE
+    SDL3::SDL3
+    Vulkan::Vulkan
+    goop-foundation)
 
 ## executable compiler options
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(goop PRIVATE
+    target_compile_options(${PROJECT_NAME} PRIVATE
         -Wall -Wextra -Wsuggest-override
         -fno-exceptions -fno-rtti)
-    target_compile_definitions(goop PRIVATE _LIBCPP_NO_EXCEPTIONS _GLIBCXX_NO_EXCEPTIONS)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        _LIBCPP_NO_EXCEPTIONS
+        _GLIBCXX_NO_EXCEPTIONS)
 elseif(MSVC)
-    target_compile_options(goop PRIVATE /W4 /EHs-c- /we4530)
-    target_compile_definitions(goop PRIVATE _HAS_EXCEPTIONS=0)
+    target_compile_options(${PROJECT_NAME} PRIVATE /W4 /EHs-c- /we4530)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE _HAS_EXCEPTIONS=0)
 endif()
 
 include(CTest)

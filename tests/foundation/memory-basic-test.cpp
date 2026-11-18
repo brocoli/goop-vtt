@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <expected>
+#include <math.h>
 #include <memory>
 #include <system_error>
 
@@ -34,7 +35,7 @@ TEST_CASE(
     MemCentral mc{};
 
     std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
-        mc.new_bulk_arena(1024, 64)
+        mc.new_bulk_arena(pow2(10), pow2(6))
     };
     REQUIRE(result.has_value());
 
@@ -64,7 +65,7 @@ TEST_CASE(
     MemCentral mc{};
 
     std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
-        mc.new_bulk_arena(2048, 512)
+        mc.new_bulk_arena(pow2(11), pow2(9))
     };
     REQUIRE(result.has_value());
 
@@ -116,7 +117,7 @@ TEST_CASE(
     MemCentral mc{};
 
     std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
-        mc.new_bulk_arena(2048, 512)
+        mc.new_bulk_arena(pow2(11), pow2(9))
     };
     REQUIRE(result.has_value());
 
@@ -159,7 +160,7 @@ TEST_CASE(
     MemCentral mc{};
 
     std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
-        mc.new_bulk_arena(1024, 64)
+        mc.new_bulk_arena(pow2(10), pow2(6))
     };
     REQUIRE(result.has_value());
 
@@ -340,7 +341,7 @@ TEST_CASE(
     MemCentral mc{};
 
     std::expected<std::unique_ptr<Arena<StackKind<align>>>, std::error_code> result{
-        mc.new_stack_arena<align>(1024, 64)
+        mc.new_stack_arena<align>(pow2(10), pow2(6))
     };
     REQUIRE(result.has_value());
 
@@ -371,7 +372,7 @@ TEST_CASE(
     MemCentral mc{};
 
     std::expected<std::unique_ptr<Arena<StackKind<align>>>, std::error_code> result{
-        mc.new_stack_arena<align>(2048, 512)
+        mc.new_stack_arena<align>(pow2(11), pow2(9))
     };
     REQUIRE(result.has_value());
 
@@ -436,7 +437,7 @@ TEST_CASE(
     MemCentral mc{};
 
     std::expected<std::unique_ptr<Arena<StackKind<align>>>, std::error_code> result{
-        mc.new_stack_arena<align>(2048, 512)
+        mc.new_stack_arena<align>(pow2(11), pow2(9))
     };
     REQUIRE(result.has_value());
 

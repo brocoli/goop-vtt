@@ -10,7 +10,7 @@ namespace goop {
 
 // Math
 
-[[nodiscard]] inline constexpr std::size_t power_of_2(std::size_t n) {
+[[nodiscard]] inline constexpr std::size_t pow2(std::size_t n) {
     return std::size_t{1} << n;
 }
 
