@@ -1,7 +1,9 @@
 {
-    "cmake.sourceDirectory": "${workspaceFolder}",
-    "cmake.buildDirectory": "${workspaceFolder}/build/${buildType}",
     "clangd.arguments": [
         "--compile-commands-dir=${workspaceFolder}/build/Debug"
-    ]
+    ],
+    "cmake.sourceDirectory": "${workspaceFolder}",
+    "cmake.buildDirectory": "${workspaceFolder}/build/${buildType}",
+    "cmake.modifyLists.addNewSourceFiles": "no",
+    "cmake.modifyLists.removeDeletedSourceFiles": "no"
 }

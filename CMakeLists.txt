@@ -42,6 +42,9 @@ target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_26)
 set_source_files_properties(src/goop/app/application.cpp PROPERTIES
     COMPILE_OPTIONS "-Wno-deprecated-declarations"
 )
+set_source_files_properties(src/goop/app/gfx/vulkan_backend.cpp PROPERTIES
+    COMPILE_OPTIONS "-Wno-deprecated-declarations"
+)
 
 ## external dependencies
 find_package(Vulkan REQUIRED COMPONENTS shaderc_combined glslang SPIRV-Tools)
