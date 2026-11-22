@@ -21,8 +21,7 @@
     #include <unistd.h>
 #endif // _WIN32 else
 
-namespace goop {
-namespace foundation {
+namespace goop::foundation {
 
 namespace {
 
@@ -910,5 +909,4 @@ private:
     std::jthread allocator_; // keep this as the last attribute
 };
 
-} // namespace foundation
-} // namespace goop
+} // namespace goop::foundation

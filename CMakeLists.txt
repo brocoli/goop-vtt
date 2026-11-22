@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.0)
 
 project(goop LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -13,7 +13,7 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 # GoopVTT Foundation Library
 add_library(goop-foundation INTERFACE)
 
-target_compile_features(goop-foundation INTERFACE cxx_std_23)
+target_compile_features(goop-foundation INTERFACE cxx_std_26)
 target_include_directories(goop-foundation INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/lib/foundation>)
 
@@ -27,18 +27,61 @@ add_subdirectory(extern/fmt EXCLUDE_FROM_ALL)
 target_link_libraries(goop-foundation INTERFACE fmt::fmt)
 
 # GoopVTT Draft Executable
-add_executable(${PROJECT_NAME} src/main.cpp)
-target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
+file(GLOB_RECURSE GOOP_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
+
+add_executable(${PROJECT_NAME} ${GOOP_SOURCES})
+
+target_include_directories(${PROJECT_NAME} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_26)
+
+## suppress known bug in std::inplace_vector
+set_source_files_properties(src/goop/app/application.cpp PROPERTIES
+    COMPILE_OPTIONS "-Wno-deprecated-declarations"
+)
 
 ## external dependencies
-find_package(Vulkan REQUIRED)
+find_package(Vulkan REQUIRED COMPONENTS shaderc_combined glslang SPIRV-Tools)
+
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
-add_subdirectory(extern/SDL EXCLUDE_FROM_ALL)
+set(GLM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+
+add_subdirectory(extern/SDL SYSTEM EXCLUDE_FROM_ALL)
+add_subdirectory(extern/volk SYSTEM EXCLUDE_FROM_ALL)
+add_subdirectory(extern/vma SYSTEM EXCLUDE_FROM_ALL)
+add_subdirectory(extern/glm SYSTEM EXCLUDE_FROM_ALL)
+
 target_link_libraries(${PROJECT_NAME} PRIVATE
     SDL3::SDL3
-    Vulkan::Vulkan
+    Vulkan::Headers
+    Vulkan::shaderc_combined
+    Vulkan::glslang
+    Vulkan::SPIRV-Tools
+    SPIRV-Tools-opt
+    volk::volk
+    GPUOpen::VulkanMemoryAllocator
+    glm::glm
     goop-foundation)
+
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    VMA_STATIC_VULKAN_FUNCTIONS=0
+    VMA_DYNAMIC_VULKAN_FUNCTIONS=1
+    GLM_FORCE_RADIANS
+    GLM_FORCE_DEPTH_ZERO_TO_ONE)
+
+if(TARGET SDL3-static)
+    target_compile_options(SDL3-static PRIVATE -w)
+endif()
+
+if(TARGET volk)
+    target_compile_options(volk PRIVATE -w)
+endif()
+
+set_source_files_properties(src/vma_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
 
 ## executable compiler options
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
@@ -53,14 +96,15 @@ elseif(MSVC)
     target_compile_definitions(${PROJECT_NAME} PRIVATE _HAS_EXCEPTIONS=0)
 endif()
 
+## test support
 include(CTest)
 
 if(BUILD_TESTING)
     set(CATCH_INSTALL_DOCS OFF)
     set(CATCH_INSTALL_EXTRAS OFF)
 
-    add_subdirectory(extern/Catch2 EXCLUDE_FROM_ALL)
-    add_subdirectory(extern/trompeloeil EXCLUDE_FROM_ALL)
+    add_subdirectory(extern/Catch2 SYSTEM EXCLUDE_FROM_ALL)
+    add_subdirectory(extern/trompeloeil SYSTEM EXCLUDE_FROM_ALL)
 
     add_subdirectory(tests)
 endif()

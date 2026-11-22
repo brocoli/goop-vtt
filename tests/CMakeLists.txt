@@ -9,7 +9,7 @@ target_link_libraries(tests PRIVATE
     trompeloeil::trompeloeil
     goop-foundation)
 
-target_compile_features(tests PRIVATE cxx_std_23)
+target_compile_features(tests PRIVATE cxx_std_26)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(tests PRIVATE
