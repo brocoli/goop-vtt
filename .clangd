@@ -1,0 +1,6 @@
+If:
+  PathMatch: extern/.*
+Diagnostics:
+  Suppress: '*'
+CompileFlags:
+  Add: [-w, -ferror-limit=0]
