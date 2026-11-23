@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <functional>
 #include <inplace_vector>
 #include <limits>
 
@@ -22,8 +23,12 @@ VulkanBackend::VulkanBackend() :
     vk_swapchain_images_(8),
     vk_swapchain_image_views_(8),
     vk_render_complete_semaphores_(8),
-    frame_resources_(MAX_FRAMES_IN_FLIGHT)
-{}
+    frame_resources_(MAX_FRAMES_IN_FLIGHT) {
+}
+
+VulkanBackend::~VulkanBackend() {
+    teardown();
+}
 
 bool VulkanBackend::initialize(
     SDL_Window& sdl_window,
@@ -38,16 +43,16 @@ bool VulkanBackend::initialize(
     }
 
     {
-        std::uint32_t vkInstanceVersion{volkGetInstanceVersion()};
-        std::uint32_t major{VK_API_VERSION_MAJOR(vkInstanceVersion)};
-        std::uint32_t minor{VK_API_VERSION_MINOR(vkInstanceVersion)};
+        std::uint32_t vulkan_instance_version{volkGetInstanceVersion()};
+        std::uint32_t major{VK_API_VERSION_MAJOR(vulkan_instance_version)};
+        std::uint32_t minor{VK_API_VERSION_MINOR(vulkan_instance_version)};
 
         if (major >= 1 && minor >= 4) {
             fmt::print(
                 "goop: detected supported instance Vulkan version: {}.{}.{}\n",
                 major,
                 minor,
-                VK_API_VERSION_PATCH(vkInstanceVersion)
+                VK_API_VERSION_PATCH(vulkan_instance_version)
             );
         } else {
             fmt::print(
@@ -603,7 +608,9 @@ bool VulkanBackend::initialize(
         }
     }
 
-    fmt::print("goop: All ready for rendering!\n");
+    fmt::print("goop: All ready for rendering! Starting the rendering thread\n");
+
+    renderer_ = std::jthread(std::bind_front(&VulkanBackend::render, this));
 
     return true;
 }
@@ -813,7 +820,10 @@ bool VulkanBackend::create_all_shaders() {
     return true;
 }
 
-VkShaderModule VulkanBackend::create_shader(const std::string& filepath, shaderc_shader_kind kind) const {
+VkShaderModule VulkanBackend::create_shader(
+    const std::string& filepath,
+    shaderc_shader_kind kind
+) const {
     std::string shader_path = "src/goop/app/gfx/shader/" + filepath;
     std::string shader_source{foundation::deserialize_text_file(shader_path)};
 
@@ -991,7 +1001,10 @@ VkPipeline VulkanBackend::create_pipeline() const {
     return pipeline;
 }
 
-void VulkanBackend::render() {
+void VulkanBackend::render(std::stop_token stop_token) { do {
+    if (stop_token.stop_requested())
+        return;
+
     if (vk_swapchain_needs_recreation_) {
         vkDeviceWaitIdle(vk_device_);
         teardown_swapchain();
@@ -999,7 +1012,9 @@ void VulkanBackend::render() {
         vk_swapchain_needs_recreation_ = false;
     }
 
-    const std::size_t current_frame_resources_index{current_frame_index_++ % MAX_FRAMES_IN_FLIGHT};
+    const std::size_t current_frame_resources_index{
+        current_frame_index_++ % MAX_FRAMES_IN_FLIGHT
+    };
     const std::size_t current_signal_value{next_signal_value_++};
     const std::size_t current_wait_value{current_signal_value - MAX_FRAMES_IN_FLIGHT};
 
@@ -1279,13 +1294,16 @@ void VulkanBackend::render() {
         .pResults = VK_NULL_HANDLE
     };
     vkQueuePresentKHR(vk_graphics_queue_, &present_info);
-}
-
-VulkanBackend::~VulkanBackend() {
-    teardown();
-}
+} while(true); }
 
 void VulkanBackend::teardown() {
+    fmt::print("goop: stopping the rendering thread\n");
+
+    if (renderer_.joinable()) {
+        renderer_.request_stop();
+        renderer_.join();
+    }
+
     fmt::print("goop: Waiting for Vulkan device for teardown\n");
 
     vkDeviceWaitIdle(vk_device_);

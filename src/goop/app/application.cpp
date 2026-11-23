@@ -10,8 +10,7 @@
 
 namespace goop::app {
 
-Application::Application()
-{
+Application::Application() {
     fmt::print("goop: Initializing SDL3 and Vulkan\n");
 
     // SDL
@@ -88,8 +87,6 @@ void Application::run() {
             default:
                 break;
         }
-
-        vk_backend_->render();
     }
 }
 

@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <inplace_vector>
+#include <thread>
 
 class VmaAllocator_T;
 
@@ -25,8 +26,6 @@ public:
         SDL_Window& sdl_window,
         std::inplace_vector<const char*, 8>&& instance_extensions
     );
-    void render();
-
     void teardown();
 
 private:
@@ -34,6 +33,8 @@ private:
     bool create_all_shaders();
     VkShaderModule create_shader(const std::string& filepath, shaderc_shader_kind kind) const;
     VkPipeline create_pipeline() const;
+
+    void render(std::stop_token stop_token);
 
     void teardown_swapchain();
 
@@ -84,6 +85,8 @@ private:
 
     std::size_t current_frame_index_{0};
     std::size_t next_signal_value_{MAX_FRAMES_IN_FLIGHT + 1}; // don't block the first frames
+
+    std::jthread renderer_; // keep this as the last attribute
 };
 
 } // namespace goop::app
