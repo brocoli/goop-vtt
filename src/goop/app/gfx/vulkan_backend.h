@@ -10,16 +10,17 @@
 #include <vk_mem_alloc.h>
 
 #include <cstdint>
+#include <functional>
 #include <inplace_vector>
 #include <thread>
-
-class VmaAllocator_T;
 
 namespace goop::app {
 
 class VulkanBackend {
 public:
-    VulkanBackend();
+    VulkanBackend(
+        std::function_ref<void(std::uint32_t&, std::uint32_t&)> get_window_width_height
+    );
     ~VulkanBackend();
 
     bool initialize(
@@ -49,6 +50,8 @@ private:
     static inline constexpr shaderc_env_version SHADERC_VULKAN_VERSION{shaderc_env_version_vulkan_1_4};
 	static inline constexpr VkFormat DEPTH_BUFFER_FORMAT{VK_FORMAT_D32_SFLOAT};
     static inline constexpr std::size_t MAX_FRAMES_IN_FLIGHT{2};
+
+    const std::function_ref<void(std::uint32_t&, std::uint32_t&)> get_window_width_height_;
 
     VmaAllocator_T* vma_{VK_NULL_HANDLE};
 
@@ -86,7 +89,7 @@ private:
     std::size_t current_frame_index_{0};
     std::size_t next_signal_value_{MAX_FRAMES_IN_FLIGHT + 1}; // don't block the first frames
 
-    std::jthread renderer_; // keep this as the last attribute
+    std::jthread renderer_;
 };
 
 } // namespace goop::app

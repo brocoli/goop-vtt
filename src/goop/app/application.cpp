@@ -53,7 +53,12 @@ Application::Application() {
         sdl_vk_extension_count
     });
 
-    vk_backend_ = new VulkanBackend();
+    vk_backend_ = new VulkanBackend(
+        [this](std::uint32_t& out_width, std::uint32_t& out_height) -> void {
+            out_width = window_width_.load(std::memory_order_relaxed);
+            out_height = window_height_.load(std::memory_order_relaxed);
+        }
+    );
     if (!vk_backend_->initialize(
         *window_,
         std::move(sdl_required_instance_extensions)
@@ -81,8 +86,14 @@ void Application::run() {
                 running_ = false;
                 break;
             case SDL_EVENT_WINDOW_RESIZED:
-                window_width_ = static_cast<std::uint32_t>(sdl_event.window.data2);
-                window_height_ = static_cast<std::uint32_t>(sdl_event.window.data1);
+                window_width_.store(
+                    static_cast<std::uint32_t>(sdl_event.window.data2),
+                    std::memory_order_relaxed
+                );
+                window_height_.store(
+                    static_cast<std::uint32_t>(sdl_event.window.data1),
+                    std::memory_order_relaxed
+                );
                 break;
             default:
                 break;

@@ -19,7 +19,10 @@
 
 namespace goop::app {
 
-VulkanBackend::VulkanBackend() :
+VulkanBackend::VulkanBackend(
+    std::function_ref<void(std::uint32_t&, std::uint32_t&)> get_window_width_height
+) :
+    get_window_width_height_(get_window_width_height),
     vk_swapchain_images_(8),
     vk_swapchain_image_views_(8),
     vk_render_complete_semaphores_(8),
@@ -613,6 +616,94 @@ bool VulkanBackend::initialize(
     renderer_ = std::jthread(std::bind_front(&VulkanBackend::render, this));
 
     return true;
+}
+
+void VulkanBackend::teardown() {
+    fmt::print("goop: Stopping the rendering thread\n");
+
+    if (renderer_.joinable()) {
+        renderer_.request_stop();
+        renderer_.join();
+    }
+
+    fmt::print("goop: Waiting for Vulkan device for teardown\n");
+
+    vkDeviceWaitIdle(vk_device_);
+
+    fmt::print("goop: Tearing down Vulkan\n");
+
+    if (vk_timeline_semaphore_) {
+        vkDestroySemaphore(
+            vk_device_,
+            vk_timeline_semaphore_,
+            VK_NULL_HANDLE
+        );
+    }
+
+    for (VulkanFrameResources& resources : frame_resources_) {
+        vkDestroySemaphore(
+            vk_device_,
+            resources.image_acquired_semaphore_,
+            VK_NULL_HANDLE
+        );
+        vkDestroyCommandPool(
+            vk_device_,
+            resources.command_pool_,
+            VK_NULL_HANDLE
+        ); // destroys buffers as well
+    }
+
+    if (vk_pipeline_layout_) {
+        vkDestroyPipelineLayout(
+            vk_device_,
+            vk_pipeline_layout_,
+            VK_NULL_HANDLE
+        );
+    }
+
+    if (vk_pipeline_) {
+        vkDestroyPipeline(vk_device_, vk_pipeline_, VK_NULL_HANDLE);
+    }
+
+    if (vk_fragment_shader_ != VK_NULL_HANDLE) {
+        vkDestroyShaderModule(
+            vk_device_,
+            vk_fragment_shader_,
+            VK_NULL_HANDLE
+        );
+    }
+
+    if (vk_vertex_shader_ != VK_NULL_HANDLE) {
+        vkDestroyShaderModule(
+            vk_device_,
+            vk_vertex_shader_,
+            VK_NULL_HANDLE
+        );
+    }
+
+    teardown_swapchain();
+
+    if (vma_ != VK_NULL_HANDLE) {
+        vmaDestroyAllocator(vma_);
+    }
+
+    if (vk_device_ != VK_NULL_HANDLE) {
+        vkDestroyDevice(vk_device_, VK_NULL_HANDLE);
+    }
+
+    if (vk_surface_ != VK_NULL_HANDLE) {
+        SDL_Vulkan_DestroySurface(
+            vk_instance_,
+            vk_surface_,
+            VK_NULL_HANDLE
+        );
+    }
+
+    if (vk_instance_ != VK_NULL_HANDLE) {
+        vkDestroyInstance(vk_instance_, VK_NULL_HANDLE);
+    }
+
+    volkFinalize();
 }
 
 bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) {
@@ -1295,94 +1386,6 @@ void VulkanBackend::render(std::stop_token stop_token) { do {
     };
     vkQueuePresentKHR(vk_graphics_queue_, &present_info);
 } while(true); }
-
-void VulkanBackend::teardown() {
-    fmt::print("goop: stopping the rendering thread\n");
-
-    if (renderer_.joinable()) {
-        renderer_.request_stop();
-        renderer_.join();
-    }
-
-    fmt::print("goop: Waiting for Vulkan device for teardown\n");
-
-    vkDeviceWaitIdle(vk_device_);
-
-    fmt::print("goop: Tearing down Vulkan\n");
-
-    if (vk_timeline_semaphore_) {
-        vkDestroySemaphore(
-            vk_device_,
-            vk_timeline_semaphore_,
-            VK_NULL_HANDLE
-        );
-    }
-
-    for (VulkanFrameResources& resources : frame_resources_) {
-        vkDestroySemaphore(
-            vk_device_,
-            resources.image_acquired_semaphore_,
-            VK_NULL_HANDLE
-        );
-        vkDestroyCommandPool(
-            vk_device_,
-            resources.command_pool_,
-            VK_NULL_HANDLE
-        ); // destroys buffers as well
-    }
-
-    if (vk_pipeline_layout_) {
-        vkDestroyPipelineLayout(
-            vk_device_,
-            vk_pipeline_layout_,
-            VK_NULL_HANDLE
-        );
-    }
-
-    if (vk_pipeline_) {
-        vkDestroyPipeline(vk_device_, vk_pipeline_, VK_NULL_HANDLE);
-    }
-
-    if (vk_fragment_shader_ != VK_NULL_HANDLE) {
-        vkDestroyShaderModule(
-            vk_device_,
-            vk_fragment_shader_,
-            VK_NULL_HANDLE
-        );
-    }
-
-    if (vk_vertex_shader_ != VK_NULL_HANDLE) {
-        vkDestroyShaderModule(
-            vk_device_,
-            vk_vertex_shader_,
-            VK_NULL_HANDLE
-        );
-    }
-
-    teardown_swapchain();
-
-    if (vma_ != VK_NULL_HANDLE) {
-        vmaDestroyAllocator(vma_);
-    }
-
-    if (vk_device_ != VK_NULL_HANDLE) {
-        vkDestroyDevice(vk_device_, VK_NULL_HANDLE);
-    }
-
-    if (vk_surface_ != VK_NULL_HANDLE) {
-        SDL_Vulkan_DestroySurface(
-            vk_instance_,
-            vk_surface_,
-            VK_NULL_HANDLE
-        );
-    }
-
-    if (vk_instance_ != VK_NULL_HANDLE) {
-        vkDestroyInstance(vk_instance_, VK_NULL_HANDLE);
-    }
-
-    volkFinalize();
-}
 
 void VulkanBackend::teardown_swapchain() {
     for (VkImageView swapchain_image_view : vk_swapchain_image_views_) {
