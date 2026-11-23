@@ -20,9 +20,9 @@
 namespace goop::app {
 
 VulkanBackend::VulkanBackend(
-    std::function_ref<void(std::uint32_t&, std::uint32_t&)> get_window_width_height
+    std::function<void(std::uint32_t&, std::uint32_t&)>&& get_window_width_height
 ) :
-    get_window_width_height_(get_window_width_height),
+    get_window_width_height_(std::move(get_window_width_height)),
     vk_swapchain_images_(8),
     vk_swapchain_image_views_(8),
     vk_render_complete_semaphores_(8),
@@ -467,6 +467,7 @@ bool VulkanBackend::initialize(
 
     // Vulkan Initial Swapchain
 
+    get_window_width_height_(vk_swapchain_width_, vk_swapchain_height_);
     if (!create_swapchain(vk_swapchain_width_, vk_swapchain_height_)) {
         fmt::print(stderr, "Failed to create the initial swapchain\n");
         teardown();
@@ -706,10 +707,11 @@ void VulkanBackend::teardown() {
     volkFinalize();
 }
 
-bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) {
-    vk_swapchain_width_ = width;
-    vk_swapchain_height_ = height;
+void VulkanBackend::set_swapchain_needs_recreation() {
+    vk_swapchain_needs_recreation_.store(true, std::memory_order_relaxed);
+}
 
+bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) {
     VkSurfaceCapabilitiesKHR surface_capabilities{};
     VkResult get_surface_capabilities_result{vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
         vk_physical_device_,
@@ -842,8 +844,8 @@ bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) 
         .imageType = VK_IMAGE_TYPE_2D,
         .format = DEPTH_BUFFER_FORMAT,
         .extent{
-            .width = vk_swapchain_width_,
-            .height = vk_swapchain_height_,
+            .width = width,
+            .height = height,
             .depth = 1
         },
         .mipLevels = 1,
@@ -1096,11 +1098,12 @@ void VulkanBackend::render(std::stop_token stop_token) { do {
     if (stop_token.stop_requested())
         return;
 
-    if (vk_swapchain_needs_recreation_) {
+    if (vk_swapchain_needs_recreation_.load(std::memory_order_relaxed)) {
         vkDeviceWaitIdle(vk_device_);
         teardown_swapchain();
+        get_window_width_height_(vk_swapchain_width_, vk_swapchain_height_);
         create_swapchain(vk_swapchain_width_, vk_swapchain_height_);
-        vk_swapchain_needs_recreation_ = false;
+        vk_swapchain_needs_recreation_.store(false, std::memory_order_relaxed);
     }
 
     const std::size_t current_frame_resources_index{
@@ -1135,13 +1138,12 @@ void VulkanBackend::render(std::stop_token stop_token) { do {
         VK_NULL_HANDLE,
         &current_image_index
     )};
-
     switch (image_acquire_result) {
         case VK_ERROR_OUT_OF_DATE_KHR:
-            vk_swapchain_needs_recreation_ = true;
+            vk_swapchain_needs_recreation_.store(true, std::memory_order_relaxed);
             return;
         case VK_SUBOPTIMAL_KHR:
-            vk_swapchain_needs_recreation_ = true;
+            vk_swapchain_needs_recreation_.store(true, std::memory_order_relaxed);
             break;
         case VK_SUCCESS:
             break;
@@ -1384,7 +1386,27 @@ void VulkanBackend::render(std::stop_token stop_token) { do {
         .pImageIndices = &current_image_index,
         .pResults = VK_NULL_HANDLE
     };
-    vkQueuePresentKHR(vk_graphics_queue_, &present_info);
+    VkResult queue_present_result{vkQueuePresentKHR(
+        vk_graphics_queue_,
+        &present_info
+    )};
+    switch (queue_present_result) {
+        case VK_ERROR_OUT_OF_DATE_KHR:
+            vk_swapchain_needs_recreation_.store(true, std::memory_order_relaxed);
+            return;
+        case VK_SUBOPTIMAL_KHR:
+            vk_swapchain_needs_recreation_.store(true, std::memory_order_relaxed);
+            break;
+        case VK_SUCCESS:
+            break;
+        default:
+            fmt::print(
+                stderr,
+                "vkQueuePresentKHR result: {}",
+                fmt::underlying(queue_present_result)
+            );
+            break;
+    }
 } while(true); }
 
 void VulkanBackend::teardown_swapchain() {
@@ -1396,11 +1418,13 @@ void VulkanBackend::teardown_swapchain() {
         );
     }
     vk_swapchain_image_views_.clear();
+    vk_swapchain_image_views_.resize(vk_swapchain_image_views_.capacity());
 
     for (VkSemaphore& semaphore : vk_render_complete_semaphores_) {
         vkDestroySemaphore(vk_device_, semaphore, VK_NULL_HANDLE);
     }
     vk_render_complete_semaphores_.clear();
+    vk_render_complete_semaphores_.resize(vk_render_complete_semaphores_.capacity());
 
     if (vk_swapchain_ != VK_NULL_HANDLE) {
         vkDestroySwapchainKHR(

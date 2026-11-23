@@ -9,9 +9,11 @@
 #include <volk.h>
 #include <vk_mem_alloc.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <inplace_vector>
+#include <new>
 #include <thread>
 
 namespace goop::app {
@@ -19,7 +21,7 @@ namespace goop::app {
 class VulkanBackend {
 public:
     VulkanBackend(
-        std::function_ref<void(std::uint32_t&, std::uint32_t&)> get_window_width_height
+        std::function<void(std::uint32_t&, std::uint32_t&)>&& get_window_width_height
     );
     ~VulkanBackend();
 
@@ -28,6 +30,8 @@ public:
         std::inplace_vector<const char*, 8>&& instance_extensions
     );
     void teardown();
+
+    void set_swapchain_needs_recreation();
 
 private:
     bool create_swapchain(std::uint32_t width, std::uint32_t height);
@@ -51,7 +55,7 @@ private:
 	static inline constexpr VkFormat DEPTH_BUFFER_FORMAT{VK_FORMAT_D32_SFLOAT};
     static inline constexpr std::size_t MAX_FRAMES_IN_FLIGHT{2};
 
-    const std::function_ref<void(std::uint32_t&, std::uint32_t&)> get_window_width_height_;
+    const std::function<void(std::uint32_t&, std::uint32_t&)> get_window_width_height_;
 
     VmaAllocator_T* vma_{VK_NULL_HANDLE};
 
@@ -66,9 +70,8 @@ private:
     VkColorSpaceKHR vk_swapchain_color_space_{VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
 
     VkSwapchainKHR vk_swapchain_{VK_NULL_HANDLE};
-    bool vk_swapchain_needs_recreation_{false};
-    std::uint32_t vk_swapchain_width_{1280};
-    std::uint32_t vk_swapchain_height_{720};
+    std::uint32_t vk_swapchain_width_{0};
+    std::uint32_t vk_swapchain_height_{0};
     std::inplace_vector<VkImage, 8> vk_swapchain_images_;
     std::inplace_vector<VkImageView, 8> vk_swapchain_image_views_;
     std::inplace_vector<VkSemaphore, 8> vk_render_complete_semaphores_;
@@ -88,6 +91,9 @@ private:
 
     std::size_t current_frame_index_{0};
     std::size_t next_signal_value_{MAX_FRAMES_IN_FLIGHT + 1}; // don't block the first frames
+
+    alignas(std::hardware_destructive_interference_size)
+    std::atomic<bool> vk_swapchain_needs_recreation_{false};
 
     std::jthread renderer_;
 };

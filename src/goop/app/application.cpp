@@ -25,11 +25,14 @@ Application::Application() {
 
     fmt::print("goop: Creating SDL Window\n");
 
+    auto [window_width, window_height]
+        = window_dimensions_.load(std::memory_order_relaxed);
+
     window_ = SDL_CreateWindow(
         "goop",
-        static_cast<int>(window_width_),
-        static_cast<int>(window_height_),
-        SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
+        static_cast<int>(window_width),
+        static_cast<int>(window_height),
+        SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     );
     if (window_ == nullptr) {
         teardown_vulkan_and_sdl();
@@ -55,8 +58,10 @@ Application::Application() {
 
     vk_backend_ = new VulkanBackend(
         [this](std::uint32_t& out_width, std::uint32_t& out_height) -> void {
-            out_width = window_width_.load(std::memory_order_relaxed);
-            out_height = window_height_.load(std::memory_order_relaxed);
+            auto [window_width, window_height]
+                = window_dimensions_.load(std::memory_order_relaxed);
+            out_width = window_width;
+            out_height = window_height;
         }
     );
     if (!vk_backend_->initialize(
@@ -85,15 +90,22 @@ void Application::run() {
             case SDL_EVENT_QUIT:
                 running_ = false;
                 break;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             case SDL_EVENT_WINDOW_RESIZED:
-                window_width_.store(
-                    static_cast<std::uint32_t>(sdl_event.window.data2),
-                    std::memory_order_relaxed
-                );
-                window_height_.store(
-                    static_cast<std::uint32_t>(sdl_event.window.data1),
-                    std::memory_order_relaxed
-                );
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+            case SDL_EVENT_WINDOW_MAXIMIZED:
+            case SDL_EVENT_WINDOW_RESTORED:
+                { int width; int height;
+                    SDL_GetWindowSizeInPixels(window_, &width, &height);
+                    window_dimensions_.store(
+                        {
+                            static_cast<std::uint32_t>(width),
+                            static_cast<std::uint32_t>(height)
+                        },
+                        std::memory_order_relaxed
+                    );
+                    vk_backend_->set_swapchain_needs_recreation();
+                }
                 break;
             default:
                 break;
