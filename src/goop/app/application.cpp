@@ -104,6 +104,9 @@ void Application::run() {
                         },
                         std::memory_order_relaxed
                     );
+                    // wayland never invalidates the swapchain image acquisition on its own,
+                    // because it doesn't dictate its dimensions. but it's still in our interest
+                    // to do so to keep pixel accuracy, so we force it on window resize anyway.
                     vk_backend_->set_swapchain_needs_recreation();
                 }
                 break;
