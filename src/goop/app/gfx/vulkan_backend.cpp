@@ -5,6 +5,8 @@
 #include <SDL3/SDL_vulkan.h>
 #include <shaderc/shaderc.hpp>
 
+#include <foundation/xxh3.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

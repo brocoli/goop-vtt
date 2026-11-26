@@ -6,7 +6,7 @@
 
 namespace goop::foundation {
 
-constexpr std::string deserialize_text_file(const std::string& filepath) {
+inline std::string deserialize_text_file(const std::string& filepath) {
     std::ifstream file{filepath};
 
     if (!file.is_open())

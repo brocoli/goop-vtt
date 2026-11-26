@@ -16,7 +16,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         -Wall -Wextra -Wsuggest-override
         -fexceptions -frtti)
 elseif(MSVC)
-    target_compile_options(tests PRIVATE /W4 /EHsc /GR)
+    target_compile_options(tests PRIVATE /W4 /EHsc /GR /utf-8)
     target_compile_definitions(tests PRIVATE _HAS_EXCEPTIONS=1)
 endif()
 

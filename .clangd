@@ -1,3 +1,17 @@
+CompileFlags:
+  Add: [-std=c++26]
+
+---
+
+If:
+  PathMatch: lib/foundation/.*
+CompileFlags:
+  Add:
+    - "-I/home/brocolie/Projects/vtt/goop_vtt/lib/foundation"
+    - "-isystem/home/brocolie/Projects/vtt/goop_vtt/extern/unordered_dense/include"
+
+---
+
 If:
   PathMatch: extern/.*
 Diagnostics:

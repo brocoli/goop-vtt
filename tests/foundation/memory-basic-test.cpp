@@ -1,4 +1,3 @@
-// memory-test.cpp - Catch2 tests for goop memory arena system using only public API
 #include <foundation/memory.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -71,7 +70,7 @@ TEST_CASE(
 
     Arena<BulkKind>& bulk_arena = *result.value().get();
 
-    PoD* pods{mc.allocate_many<PoD>(
+    PoD* pods{mc.allocate_many_contiguous<PoD>(
         bulk_arena,
         2,
         arglist_rep<3>(7),
@@ -166,7 +165,7 @@ TEST_CASE(
 
     Arena<BulkKind>& bulk_arena = *result.value().get();
 
-    PoD* pods{mc.allocate_many<PoD>(
+    PoD* pods{mc.allocate_many_contiguous<PoD>(
         bulk_arena,
         arglist_rep<COUNT_BEFORE>(CONTENT_VALUE_BEFORE)
     )};
@@ -183,7 +182,7 @@ TEST_CASE(
         CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
     }
 
-    pods = mc.allocate_many<PoD>(
+    pods = mc.allocate_many_contiguous<PoD>(
         bulk_arena,
         arglist_rep<COUNT_AFTER>(CONTENT_VALUE_AFTER)
     );

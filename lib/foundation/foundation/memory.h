@@ -430,7 +430,7 @@ public:
     // call ensure_arena_unused before destroying an arena to avoid breaking the allocator thread
     template<typename ArenaKind>
     void ensure_arena_unused(Arena<ArenaKind>& arena) {
-        ArenaCore* arena_core{static_cast<ArenaCore*>(arena)};
+        ArenaCore* arena_core{static_cast<ArenaCore*>(&arena)};
 
         ArenaCore* current;
         do {
@@ -479,6 +479,23 @@ public:
     }
 
     template<typename T, typename... Args>
+    [[nodiscard]] T* allocate_flexible(
+        Arena<BulkKind>& arena,
+        std::size_t size,
+        std::size_t align,
+        Args... args
+    ) {
+        std::expected<std::byte*, std::error_code> grow_allocate_result{
+            grow_allocate(arena, size, align)
+        };
+        if (!grow_allocate_result.has_value()) {
+            die("Allocation error");
+        }
+
+        return new(grow_allocate_result.value()) T(args...);
+    }
+
+    template<typename T, typename... Args>
     [[nodiscard]] T* allocate(Arena<BulkKind>& arena, Args... args) {
         std::expected<std::byte*, std::error_code> grow_allocate_result{
             grow_allocate(arena, sizeof(T), alignof(T))
@@ -490,11 +507,25 @@ public:
         return new(grow_allocate_result.value()) T(args...);
     }
 
+    template<typename T>
+    requires
+        std::is_trivially_destructible_v<T> // prevent placement new[] from allocating a cookie
+    [[nodiscard]] T* allocate_many_count(Arena<BulkKind>& arena, size_t count) {
+        std::expected<std::byte*, std::error_code> grow_allocate_result{
+            grow_allocate(arena, sizeof(T)*count, alignof(T))
+        };
+        if (!grow_allocate_result.has_value()) {
+            die("Allocation error");
+        }
+
+        return new(grow_allocate_result.value()) T[count];
+    }
+
     template<typename T, typename... ArgsRepPacks>
     requires
         constructible_from_arg_or_args_pack<T, ArgsRepPacks...> &&
         std::is_trivially_destructible_v<T> // prevent placement new[] from allocating a cookie
-    [[nodiscard]] T* allocate_many(Arena<BulkKind>& arena, ArgsRepPacks&&... args_packs) {
+    [[nodiscard]] T* allocate_many_contiguous(Arena<BulkKind>& arena, ArgsRepPacks&&... args_packs) {
         constexpr std::size_t total_ctor_calls{validate_and_get_total_ctor_calls<ArgsRepPacks...>()};
 
         std::expected<std::byte*, std::error_code> grow_allocate_result{

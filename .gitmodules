@@ -19,3 +19,9 @@
 [submodule "extern/glm"]
 	path = extern/glm
 	url = https://github.com/g-truc/glm.git
+[submodule "extern/constexpr-xxh3"]
+	path = extern/constexpr-xxh3
+	url = https://github.com/chys87/constexpr-xxh3.git
+[submodule "extern/unordered_dense"]
+	path = extern/unordered_dense
+	url = https://github.com/martinus/unordered_dense

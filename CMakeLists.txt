@@ -15,7 +15,8 @@ add_library(goop-foundation INTERFACE)
 
 target_compile_features(goop-foundation INTERFACE cxx_std_26)
 target_include_directories(goop-foundation INTERFACE
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/lib/foundation>)
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/lib/foundation>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/extern/constexpr-xxh3>)
 
 ## make sure the virtual memory code is compatible in MSVC
 if(MSVC)
@@ -53,12 +54,14 @@ set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(GLM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
+add_subdirectory(extern/glm SYSTEM EXCLUDE_FROM_ALL)
 add_subdirectory(extern/SDL SYSTEM EXCLUDE_FROM_ALL)
+add_subdirectory(extern/unordered_dense SYSTEM EXCLUDE_FROM_ALL)
 add_subdirectory(extern/volk SYSTEM EXCLUDE_FROM_ALL)
 add_subdirectory(extern/vma SYSTEM EXCLUDE_FROM_ALL)
-add_subdirectory(extern/glm SYSTEM EXCLUDE_FROM_ALL)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
+    unordered_dense::unordered_dense
     SDL3::SDL3
     Vulkan::Headers
     Vulkan::shaderc_combined
@@ -95,7 +98,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         _LIBCPP_NO_EXCEPTIONS
         _GLIBCXX_NO_EXCEPTIONS)
 elseif(MSVC)
-    target_compile_options(${PROJECT_NAME} PRIVATE /W4 /EHs-c- /we4530)
+    target_compile_options(${PROJECT_NAME} PRIVATE /W4 /EHs-c- /we4530 /utf-8)
     target_compile_definitions(${PROJECT_NAME} PRIVATE _HAS_EXCEPTIONS=0)
 endif()
 
