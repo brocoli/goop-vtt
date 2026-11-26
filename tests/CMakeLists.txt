@@ -7,6 +7,7 @@ add_executable(tests ${TEST_SOURCES})
 target_link_libraries(tests PRIVATE
     Catch2::Catch2WithMain
     trompeloeil::trompeloeil
+    unordered_dense::unordered_dense
     goop-foundation)
 
 target_compile_features(tests PRIVATE cxx_std_26)

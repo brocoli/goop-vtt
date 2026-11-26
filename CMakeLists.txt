@@ -61,8 +61,8 @@ add_subdirectory(extern/volk SYSTEM EXCLUDE_FROM_ALL)
 add_subdirectory(extern/vma SYSTEM EXCLUDE_FROM_ALL)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    unordered_dense::unordered_dense
     SDL3::SDL3
+    unordered_dense::unordered_dense
     Vulkan::Headers
     Vulkan::shaderc_combined
     Vulkan::glslang

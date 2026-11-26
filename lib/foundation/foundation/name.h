@@ -13,11 +13,7 @@
 #include <string_view>
 #include <utility>
 
-namespace goop {
-
-extern foundation::MemCentral* g_MemCentral;
-
-namespace foundation {
+namespace goop::foundation {
 
 class NameCentral;
 
@@ -70,11 +66,15 @@ template<class T>
 struct AnkerlNameArenaAllocator {
 public:
     using value_type = T;
+    using BulkArena = Arena<BulkKind>;
 
-    explicit AnkerlNameArenaAllocator(Arena<BulkKind>* arena) : arena_(arena) {}
+    explicit AnkerlNameArenaAllocator(MemCentral& mc, BulkArena& arena) : mc_(mc), arena_(arena) {}
 
     template<class U>
-    AnkerlNameArenaAllocator(const AnkerlNameArenaAllocator<U>& other) : arena_(other.arena_) {}
+    AnkerlNameArenaAllocator(const AnkerlNameArenaAllocator<U>& other) :
+        mc_(other.mc_),
+        arena_(other.arena_)
+    {}
 
     template<class U>
     bool operator==(const AnkerlNameArenaAllocator<U>& other) const {
@@ -82,7 +82,7 @@ public:
     }
 
     T* allocate(std::size_t count) {
-        return static_cast<T*>(g_MemCentral->allocate_many_count<T>(*arena_, count));
+        return static_cast<T*>(mc_.allocate_many_count<T>(arena_, count));
     }
 
     void deallocate(T*, std::size_t) {}
@@ -91,7 +91,8 @@ private:
     template<typename U>
     friend struct AnkerlNameArenaAllocator;
 
-    Arena<BulkKind>* arena_; // non-owning
+    MemCentral& mc_;
+    BulkArena& arena_;
 };
 
 } // namespace <anonymous>
@@ -126,14 +127,20 @@ private:
 };
 
 class NameCentral {
+    using BulkArena = Arena<BulkKind>;
+
 public:
-    NameCentral(std::unique_ptr<Arena<BulkKind>>&& arena) :
+    NameCentral(MemCentral& mc, std::unique_ptr<BulkArena>&& arena) :
+        mc_(mc),
         arena_(std::move(arena)),
-        unique_name_set_(AnkerlNameArenaAllocator<const UniqueName*>{arena.get()})
+        unique_name_set_(AnkerlNameArenaAllocator<const UniqueName*>{
+            mc_,
+            *arena_.get()
+        })
     {}
 
     ~NameCentral() {
-        g_MemCentral->ensure_arena_unused(*arena_.get());
+        mc_.ensure_arena_unused(*arena_.get());
     }
 
     NameCentral(const NameCentral&) = delete;
@@ -158,7 +165,7 @@ private:
         std::uint64_t hash{XXH3_64bits_const(name_string)};
         std::size_t size{name_string.size()};
 
-        UniqueName* unique_name{g_MemCentral->allocate_flexible<UniqueName>(
+        UniqueName* unique_name{mc_.allocate_flexible<UniqueName>(
             *arena_.get(),
             sizeof(UniqueName) + size + 1,
             alignof(UniqueName),
@@ -173,8 +180,8 @@ private:
         return unique_name;
     }
 
-    std::unique_ptr<Arena<BulkKind>> arena_; // owning
-
+    MemCentral& mc_;
+    const std::unique_ptr<BulkArena> arena_; // owning
     ankerl::unordered_dense::set<
         const UniqueName*,
         AnkerlUniqueNameHash,
@@ -183,5 +190,4 @@ private:
     > unique_name_set_;
 };
 
-} // namespace foundation
-} // namespace goop
+} // namespace goop::foundation
