@@ -2,6 +2,8 @@
 
 #include <foundation/prelude.h>
 
+#include <foundation/thread.h>
+
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
@@ -911,7 +913,7 @@ private:
         // no return: evaluate again in case the cursor moved
     } while(true); }
 
-    void allocator_run(std::stop_token stop_token) { do {
+    void allocator_run(std::stop_token stop_token) { thread_name("allocator"); do {
         ArenaCore* allocating_arena{allocating_arena_.load(std::memory_order_acquire)};
         if (stop_token.stop_requested())
             return;

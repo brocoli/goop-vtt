@@ -5,6 +5,7 @@
 #include <SDL3/SDL_vulkan.h>
 #include <shaderc/shaderc.hpp>
 
+#include <foundation/thread.h>
 #include <foundation/xxh3.h>
 
 #include <algorithm>
@@ -1096,7 +1097,7 @@ VkPipeline VulkanBackend::create_pipeline() const {
     return pipeline;
 }
 
-void VulkanBackend::render(std::stop_token stop_token) { do {
+void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer"); do {
     if (stop_token.stop_requested())
         return;
 
