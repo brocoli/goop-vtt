@@ -484,7 +484,7 @@ public:
     [[nodiscard]] T* allocate_flexible(
         Arena<BulkKind>& arena,
         std::size_t size,
-        std::size_t align,
+        std::size_t align = alignof(T),
         Args... args
     ) {
         std::expected<std::byte*, std::error_code> grow_allocate_result{

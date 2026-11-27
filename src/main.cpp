@@ -5,7 +5,9 @@
 #include <foundation/memory.h>
 #include <foundation/name.h>
 
-namespace goop {
+#include <cwalk.h>
+
+namespace goop::app {
 
 foundation::MemCentral* g_MemCentral{nullptr};
 foundation::NameCentral* g_NameCentral{nullptr};
@@ -40,12 +42,14 @@ void destroy_globals() {
 } // namespace goop
 
 int main() {
-    goop::create_globals();
+    cwk_path_set_style(CWK_STYLE_UNIX);
+
+    goop::app::create_globals();
 
     { goop::app::Application app{};
         app.run();
     }
 
-    goop::destroy_globals();
+    goop::app::destroy_globals();
     return 0;
 }

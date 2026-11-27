@@ -5,10 +5,9 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
 add_executable(tests ${TEST_SOURCES})
 
 target_link_libraries(tests PRIVATE
+    goop-foundation
     Catch2::Catch2WithMain
-    trompeloeil::trompeloeil
-    unordered_dense::unordered_dense
-    goop-foundation)
+    trompeloeil::trompeloeil)
 
 target_compile_features(tests PRIVATE cxx_std_26)
 

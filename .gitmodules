@@ -25,3 +25,6 @@
 [submodule "extern/unordered_dense"]
 	path = extern/unordered_dense
 	url = https://github.com/martinus/unordered_dense
+[submodule "extern/cwalk"]
+	path = extern/cwalk
+	url = https://github.com/likle/cwalk

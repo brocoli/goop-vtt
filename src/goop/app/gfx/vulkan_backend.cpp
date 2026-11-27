@@ -1,12 +1,12 @@
 #include <goop/app/gfx/vulkan_backend.h>
 
 #include <foundation/serialization.h>
-
-#include <SDL3/SDL_vulkan.h>
-#include <shaderc/shaderc.hpp>
-
 #include <foundation/thread.h>
 #include <foundation/xxh3.h>
+
+#include <cwalk.h>
+#include <SDL3/SDL_vulkan.h>
+#include <shaderc/shaderc.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -15,12 +15,16 @@
 #include <functional>
 #include <inplace_vector>
 #include <limits>
+#include <optional>
+#include <string_view>
 
 #ifdef __clang__
 #pragma clang diagnostic ignored "-Wmissing-designated-field-initializers"
 #endif
 
 namespace goop::app {
+
+extern foundation::MemCentral* g_MemCentral;
 
 VulkanBackend::VulkanBackend(
     std::function<void(std::uint32_t&, std::uint32_t&)>&& get_window_width_height
@@ -29,8 +33,17 @@ VulkanBackend::VulkanBackend(
     vk_swapchain_images_(8),
     vk_swapchain_image_views_(8),
     vk_render_complete_semaphores_(8),
-    frame_resources_(MAX_FRAMES_IN_FLIGHT) {
+    frame_resources_(MAX_FRAMES_IN_FLIGHT)
+{
+    std::expected<std::unique_ptr<BulkArena>, std::error_code> arena_result{
+        g_MemCentral->new_bulk_arena(pow2(30), pow2(16))
+    };
+    if (!arena_result.has_value()) {
+        die("Failed to create scratch arena for VulkanBackend");
+    }
+    scratch_arena_ = std::move(arena_result.value());
 }
+
 
 VulkanBackend::~VulkanBackend() {
     teardown();
@@ -917,11 +930,35 @@ bool VulkanBackend::create_all_shaders() {
 }
 
 VkShaderModule VulkanBackend::create_shader(
-    const std::string& filepath,
+    const char* filepath,
     shaderc_shader_kind kind
 ) const {
-    std::string shader_path = "src/goop/app/gfx/shader/" + filepath;
-    std::string shader_source{foundation::deserialize_text_file(shader_path)};
+    char shader_path[pow2(11)];
+    const std::size_t expected_filepath_size{cwk_path_join(
+        "src/goop/app/gfx/shader",
+        filepath,
+        shader_path,
+        sizeof(shader_path)
+    )};
+    if (expected_filepath_size >= sizeof(shader_path)) {
+        fmt::print(stderr, "Path larger than 2 KiB is way too big: {}", shader_path);
+        return VK_NULL_HANDLE;
+    }
+
+    goop_defer{
+        g_MemCentral->rewind(*scratch_arena_);
+    };
+
+    std::optional<std::string_view> shader_source_result{foundation::deserialize_text_file(
+        shader_path,
+        *g_MemCentral,
+        *scratch_arena_
+    )};
+    if (shader_source_result == std::nullopt) {
+        fmt::print(stderr, "Could not load shader source for: {}", shader_path);
+        return VK_NULL_HANDLE;
+    }
+    std::string_view shader_source{shader_source_result.value()};
 
     if (shader_source.empty()) {
         fmt::print(stderr, "Failed to deserialize shader source for path: {}", shader_path);
@@ -940,9 +977,9 @@ VkShaderModule VulkanBackend::create_shader(
     compilation_options.SetOptimizationLevel(shaderc_optimization_level_performance);
 
     shaderc::CompilationResult compilation_result{compiler.CompileGlslToSpv(
-        shader_source,
+        shader_source.data(),
         kind,
-        filepath.c_str(),
+        filepath,
         compilation_options
     )};
     if (compilation_result.GetCompilationStatus() != shaderc_compilation_status_success) {

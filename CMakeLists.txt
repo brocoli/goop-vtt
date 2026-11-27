@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 4.0)
+cmake_minimum_required(VERSION 4.4)
 
 project(goop LANGUAGES CXX)
 
@@ -24,8 +24,17 @@ if(MSVC)
 endif()
 
 ## external dependencies
-add_subdirectory(extern/fmt EXCLUDE_FROM_ALL)
-target_link_libraries(goop-foundation INTERFACE fmt::fmt)
+block(SCOPE_FOR DIAGNOSTICS)
+    cmake_diagnostic(SET CMD_DEPRECATED IGNORE)
+    add_subdirectory(extern/cwalk SYSTEM EXCLUDE_FROM_ALL)
+    add_subdirectory(extern/fmt SYSTEM EXCLUDE_FROM_ALL)
+    add_subdirectory(extern/unordered_dense SYSTEM EXCLUDE_FROM_ALL)
+endblock()
+
+target_link_libraries(goop-foundation INTERFACE
+    cwalk
+    fmt::fmt
+    unordered_dense::unordered_dense)
 
 # GoopVTT Draft Executable
 file(GLOB_RECURSE GOOP_SOURCES CONFIGURE_DEPENDS
@@ -54,24 +63,25 @@ set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(GLM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
-add_subdirectory(extern/glm SYSTEM EXCLUDE_FROM_ALL)
-add_subdirectory(extern/SDL SYSTEM EXCLUDE_FROM_ALL)
-add_subdirectory(extern/unordered_dense SYSTEM EXCLUDE_FROM_ALL)
-add_subdirectory(extern/volk SYSTEM EXCLUDE_FROM_ALL)
-add_subdirectory(extern/vma SYSTEM EXCLUDE_FROM_ALL)
+block(SCOPE_FOR DIAGNOSTICS)
+    cmake_diagnostic(SET CMD_DEPRECATED IGNORE)
+    add_subdirectory(extern/glm SYSTEM EXCLUDE_FROM_ALL)
+    add_subdirectory(extern/SDL SYSTEM EXCLUDE_FROM_ALL)
+    add_subdirectory(extern/volk SYSTEM EXCLUDE_FROM_ALL)
+    add_subdirectory(extern/vma SYSTEM EXCLUDE_FROM_ALL)
+endblock()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
+    goop-foundation
+    GPUOpen::VulkanMemoryAllocator
+    glm::glm
     SDL3::SDL3
-    unordered_dense::unordered_dense
+    SPIRV-Tools-opt
+    volk::volk
     Vulkan::Headers
     Vulkan::shaderc_combined
     Vulkan::glslang
-    Vulkan::SPIRV-Tools
-    SPIRV-Tools-opt
-    volk::volk
-    GPUOpen::VulkanMemoryAllocator
-    glm::glm
-    goop-foundation)
+    Vulkan::SPIRV-Tools)
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     VMA_STATIC_VULKAN_FUNCTIONS=0
@@ -100,6 +110,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 elseif(MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE /W4 /EHs-c- /we4530 /utf-8)
     target_compile_definitions(${PROJECT_NAME} PRIVATE _HAS_EXCEPTIONS=0)
+    target_link_options(${PROJECT_NAME} PRIVATE /STACK:8388608) # 8MB homogenize with other platforms
 endif()
 
 ## test support

@@ -3,11 +3,40 @@
 #include <fmt/core.h>
 #include <fmt/format.h> 
 
+#include <concepts>
 #include <cstdlib>
 #include <tuple>
 #include <type_traits>
 
 namespace goop {
+
+#define goop_concat_inner(a, b) a##b
+#define goop_concat(a, b) goop_concat_inner(a, b)
+
+// Easy Defer until end of scope
+
+namespace detail {
+
+template<std::invocable Invocable>
+struct DeferImpl {
+    constexpr DeferImpl(Invocable&& deferred) : deferred_(std::move(deferred)) {}
+
+    ~DeferImpl() {
+        deferred_();
+    }
+
+    DeferImpl(const DeferImpl&) = delete;
+    DeferImpl& operator=(const DeferImpl&) = delete;
+
+    Invocable deferred_;
+};
+
+template<std::invocable Invocable>
+DeferImpl(Invocable) -> DeferImpl<Invocable>;
+
+} // namespace detail
+
+#define goop_defer detail::DeferImpl goop_concat(goop_scope_exit_backing, __COUNTER__) = [&]
 
 // Math
 
@@ -26,6 +55,22 @@ template<typename... Args>
     fmt::print(stderr, format, std::forward<Args>(args)...);
     fmt::print(stderr, "\n");
     std::abort();
+}
+
+// Literal C-style strings with a terminator and length accessible
+//   don't use CStrImpl explicitly, instead do i.e. `const auto [tag, len] = "my string literal"_csl`
+
+namespace {
+
+struct CStrImpl {
+    const char* buffer_;
+    std::size_t size_;
+};
+
+} // namespace <anonymous>
+
+consteval CStrImpl operator""_csl(const char* buffer, std::size_t size) {
+    return {buffer, size};
 }
 
 // Variadic Template and Constructor Utilities
