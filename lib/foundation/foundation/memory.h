@@ -255,6 +255,11 @@ protected:
         data_ptr_(data_ptr) {
     }
 
+    void rewind_to(std::size_t new_committed) {
+        allocator_cursor_.store(new_committed, std::memory_order_relaxed);
+        allocator_committed_at_last_request_ = new_committed;
+    }
+
     const std::size_t reserved_space_;
     const std::size_t headroom_;
 
@@ -303,11 +308,6 @@ private:
         std::size_t reserved_space,
         std::size_t headroom
     ) : super(data_ptr, reserved_space, headroom) {}
-
-    void rewind() {
-        super::allocator_cursor_.store(0, std::memory_order_relaxed);
-        super::allocator_committed_at_last_request_ = 0;
-    }
 };
 
 // PoolKind: allocation size is fixed, and supports a freelist for block reuse.
@@ -394,11 +394,6 @@ private:
         std::size_t reserved_space,
         std::size_t headroom
     ) : super(data_ptr, reserved_space, headroom) {}
-
-    void rewind_to(std::size_t new_committed) {
-        super::allocator_cursor_.store(new_committed, std::memory_order_relaxed);
-        super::allocator_committed_at_last_request_ = new_committed;
-    }
 
     // only used to access p_ so T doesn't matter
     ContentChunk<void, align>* top_{nullptr};
@@ -543,8 +538,8 @@ public:
         );
     }
 
-    void rewind(Arena<BulkKind>& arena) {
-        arena.rewind();
+    void rewind(Arena<BulkKind>& arena, std::size_t new_committed = 0) {
+        arena.rewind_to(new_committed);
     }
 
     // Arena<PoolKind<T>>

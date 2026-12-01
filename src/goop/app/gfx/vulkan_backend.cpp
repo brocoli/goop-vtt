@@ -954,7 +954,7 @@ VkShaderModule VulkanBackend::create_shader(
         *g_MemCentral,
         *scratch_arena_
     )};
-    if (shader_source_result == std::nullopt) {
+    if (!shader_source_result.has_value()) {
         fmt::print(stderr, "Could not load shader source for: {}", shader_path);
         return VK_NULL_HANDLE;
     }
