@@ -143,13 +143,92 @@ TEST_CASE(
 }
 
 TEST_CASE(
+    "Arena<BulkKind>: \"Flexible buffer\" allocation",
+    "[BulkKind][Arena][memory][usage_example]"
+) {
+    static constexpr std::size_t ALIGN{64};
+
+    struct Header {
+        std::size_t size_;
+        char dummy_{'f'};
+    };
+    std::size_t total_size{sizeof(Header) + pow2(4)};
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
+        mc.new_bulk_arena(pow2(10), pow2(6))
+    };
+    REQUIRE(result.has_value());
+
+    Arena<BulkKind>& bulk_arena = *result.value().get();
+
+    Header* flexible_buffer_header{mc.allocate_flexible<Header>(
+        bulk_arena,
+        total_size,
+        ALIGN,
+        total_size
+    )};
+
+    REQUIRE(flexible_buffer_header != nullptr);
+    CHECK(flexible_buffer_header->size_ == total_size);
+    CHECK(flexible_buffer_header->dummy_ == 'f');
+}
+
+TEST_CASE(
+    "Arena<BulkKind>: Allocate many with dynamic count",
+    "[BulkKind][Arena][memory][usage_example]"
+) {
+    struct PoD {
+        std::uint32_t x_;
+        std::uint32_t y_;
+    };
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
+        mc.new_bulk_arena(pow2(10), pow2(6))
+    };
+    REQUIRE(result.has_value());
+
+    Arena<BulkKind>& bulk_arena = *result.value().get();
+
+    PoD* pods{mc.allocate_many_count<PoD>(bulk_arena, 5)};
+
+    REQUIRE(pods != nullptr);
+
+    for (std::size_t i{0} ; i < 5 ; ++i) {
+        CHECK(pods[i].x_ == 0);
+        CHECK(pods[i].y_ == 0);
+
+        pods[i].x_ = i;
+        pods[i].y_ = i;
+    }
+
+    PoD* other_pods{mc.allocate_many_count<PoD>(bulk_arena, 3)};
+
+    for (std::size_t i{0} ; i < 3 ; ++i) {
+        CHECK(other_pods[i].x_ == 0);
+        CHECK(other_pods[i].y_ == 0);
+
+        other_pods[i].x_ = 5+i;
+        other_pods[i].y_ = 5+i;
+    }
+
+    for (std::size_t i{0} ; i < 8 ; ++i) {
+        CHECK(pods[i].x_ == i);
+        CHECK(pods[i].y_ == i);
+    }
+}
+
+TEST_CASE(
     "Arena<BulkKind>: Rewind doesn't clear memory, but allows allocating on top of old memory",
     "[BulkKind][Arena][memory][usage_example]"
 ) {
     static constexpr std::size_t COUNT_BEFORE{7};
     static constexpr std::size_t COUNT_AFTER{4};
     static constexpr std::size_t CONTENT_VALUE_BEFORE{3};
-    static constexpr std::size_t CONTENT_VALUE_AFTER{3};
+    static constexpr std::size_t CONTENT_VALUE_AFTER{9};
 
     struct PoD {
         PoD(std::size_t contents) : contents_(contents) {}
@@ -172,13 +251,13 @@ TEST_CASE(
     REQUIRE(pods != nullptr);
 
     std::size_t i{0};
-    for (; i < COUNT_BEFORE ; ++i) {
+    for (; i < COUNT_BEFORE; ++i) {
         CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
     }
 
     mc.rewind(bulk_arena);
 
-    for (i = 0 ; i < COUNT_BEFORE ; ++i) {
+    for (i = 0; i < COUNT_BEFORE; ++i) {
         CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
     }
 
@@ -187,11 +266,75 @@ TEST_CASE(
         arglist_rep<COUNT_AFTER>(CONTENT_VALUE_AFTER)
     );
 
-    for (i = 0 ; i < COUNT_AFTER ; ++i) {
+    for (i = 0; i < COUNT_AFTER; ++i) {
         CHECK(pods[i].contents_ == CONTENT_VALUE_AFTER);
     }
 
-    for (; i < COUNT_BEFORE ; ++i) {
+    for (; i < COUNT_BEFORE; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
+    }
+}
+
+TEST_CASE(
+    "Arena<BulkKind>: Rewind to a specific address, otherwise same semantics as fullRewind",
+    "[BulkKind][Arena][memory]"
+) {
+    static constexpr std::size_t COUNT_BEFORE{7};
+    static constexpr std::size_t COUNT_AFTER{3};
+    static constexpr std::size_t CONTENT_VALUE_BEFORE{3};
+    static constexpr std::size_t CONTENT_VALUE_AFTER{9};
+    static constexpr std::size_t INDEX_OF_REWIND{2};
+
+    struct PoD {
+        PoD(std::size_t contents) : contents_(contents) {}
+        std::size_t contents_;
+    };
+
+    MemCentral mc{};
+
+    std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> result{
+        mc.new_bulk_arena(pow2(10), pow2(6))
+    };
+    REQUIRE(result.has_value());
+
+    Arena<BulkKind>& bulk_arena = *result.value().get();
+
+    PoD* pods{mc.allocate_many_contiguous<PoD>(
+        bulk_arena,
+        arglist_rep<COUNT_BEFORE>(CONTENT_VALUE_BEFORE)
+    )};
+    REQUIRE(pods != nullptr);
+
+    std::size_t i{0};
+    for (; i < COUNT_BEFORE; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
+    }
+
+    mc.rewind_to(
+        bulk_arena,
+        reinterpret_cast<std::byte*>(pods + INDEX_OF_REWIND)
+    );
+
+    for (i = 0; i < COUNT_BEFORE; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
+    }
+
+    PoD* new_pods{mc.allocate_many_contiguous<PoD>(
+        bulk_arena,
+        arglist_rep<COUNT_AFTER>(CONTENT_VALUE_AFTER)
+    )};
+    CHECK(new_pods == pods + INDEX_OF_REWIND);
+
+    for (i = 0; i < INDEX_OF_REWIND; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
+    }
+
+    for (; i < INDEX_OF_REWIND + COUNT_AFTER; ++i) {
+        CHECK(pods[i].contents_ == CONTENT_VALUE_AFTER);
+    }
+
+    REQUIRE(i < COUNT_BEFORE);
+    for (; i < COUNT_BEFORE; ++i) {
         CHECK(pods[i].contents_ == CONTENT_VALUE_BEFORE);
     }
 }

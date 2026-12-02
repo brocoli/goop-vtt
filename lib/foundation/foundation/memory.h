@@ -166,7 +166,7 @@ T* allocate_many_construct_contiguous(std::byte* data_ptr, ArgsRepPacks&&... arg
         std::forward<ArgsRepPacks>(args_packs)...
     )};
 
-    return [&]<std::size_t... flat_index>(std::index_sequence<flat_index...>) {
+    return [data_ptr, &tup]<std::size_t... flat_index>(std::index_sequence<flat_index...>) {
         return new(data_ptr) T[total_ctors]{
             ctor_from_arg_or_args_pack<T>(std::get<
                 find_nested_index_from_flat_index<
@@ -255,9 +255,12 @@ protected:
         data_ptr_(data_ptr) {
     }
 
-    void rewind_to(std::size_t new_committed) {
-        allocator_cursor_.store(new_committed, std::memory_order_relaxed);
-        allocator_committed_at_last_request_ = new_committed;
+    void rewind_to(std::size_t new_allocator_cursor) {
+        allocator_cursor_.store(new_allocator_cursor, std::memory_order_relaxed);
+
+        // re-allow the allocator thread to be woken up
+        // might not be needed in practice but it doesn't hurt
+        allocator_committed_at_last_request_ = 0;
     }
 
     const std::size_t reserved_space_;
@@ -538,8 +541,12 @@ public:
         );
     }
 
-    void rewind(Arena<BulkKind>& arena, std::size_t new_committed = 0) {
-        arena.rewind_to(new_committed);
+    void rewind(Arena<BulkKind>& arena) {
+        arena.rewind_to(0);
+    }
+
+    void rewind_to(Arena<BulkKind>& arena, std::byte* target) {
+        arena.rewind_to(static_cast<std::size_t>(target - arena.data_ptr_));
     }
 
     // Arena<PoolKind<T>>
@@ -847,7 +854,7 @@ private:
             &arena,
             std::memory_order_acq_rel
         )) {
-            return false; // allocator is busy (slow check - needed for the memory guarantee)
+            return false; // allocator is busy (slow check - needed for proper parallel sync)
         }
 
         allocating_arena_.notify_one();
