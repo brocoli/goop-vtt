@@ -28,3 +28,9 @@
 [submodule "extern/cwalk"]
 	path = extern/cwalk
 	url = https://github.com/likle/cwalk
+[submodule "extern/tinygltf"]
+	path = extern/tinygltf
+	url = https://github.com/syoyo/tinygltf
+[submodule "extern/stb"]
+	path = extern/stb
+	url = https://github.com/nothings/stb

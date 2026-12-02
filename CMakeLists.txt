@@ -16,7 +16,8 @@ add_library(goop-foundation INTERFACE)
 target_compile_features(goop-foundation INTERFACE cxx_std_26)
 target_include_directories(goop-foundation INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/lib/foundation>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/extern/constexpr-xxh3>)
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/extern/constexpr-xxh3>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/extern/stb>)
 
 ## make sure the virtual memory code is compatible in MSVC
 if(MSVC)
@@ -44,6 +45,7 @@ add_executable(${PROJECT_NAME} ${GOOP_SOURCES})
 
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/extern/tinygltf
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_26)
@@ -67,6 +69,7 @@ block(SCOPE_FOR DIAGNOSTICS)
     cmake_diagnostic(SET CMD_DEPRECATED IGNORE)
     add_subdirectory(extern/glm SYSTEM EXCLUDE_FROM_ALL)
     add_subdirectory(extern/SDL SYSTEM EXCLUDE_FROM_ALL)
+    add_subdirectory(extern/tinygltf SYSTEM EXCLUDE_FROM_ALL)
     add_subdirectory(extern/volk SYSTEM EXCLUDE_FROM_ALL)
     add_subdirectory(extern/vma SYSTEM EXCLUDE_FROM_ALL)
 endblock()
