@@ -1,13 +1,17 @@
 #include <goop/app/application.h>
 
-#include <goop/app/gfx/vulkan_backend.h>
+#include <atomic>
+#include <cstdint>
+#include <inplace_vector>
+#include <span>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <stb_image.h>
 
-#include <inplace_vector>
-#include <span>
+#include <foundation/memory.h>
+
+#include <goop/app/gfx/vulkan_backend.h>
 
 namespace goop::app {
 
@@ -69,7 +73,7 @@ Application::Application() {
     );
     if (!vk_backend_->initialize(
         *window_,
-        std::move(sdl_required_instance_extensions)
+        sdl_required_instance_extensions
     )) {
         teardown_vulkan_and_sdl();
         die("Could not initialize Vulkan backend");
@@ -103,7 +107,7 @@ void Application::run() {
                     window_dimensions_.store(
                         {
                             static_cast<std::uint32_t>(width),
-                            static_cast<std::uint32_t>(height)
+                            static_cast<std::uint32_t>(height),
                         },
                         std::memory_order_relaxed
                     );

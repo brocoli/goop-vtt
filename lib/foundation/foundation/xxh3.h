@@ -1,12 +1,11 @@
 #pragma once
 
-#define CONSTEXPR_XXH3_ALLOW_CLASS_REPR
-#include <constexpr-xxh3.h>
-
 #include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+
+#include <constexpr-xxh3.h>
 
 using constexpr_xxh3::ByteType;
 using constexpr_xxh3::BytesType;
@@ -26,7 +25,7 @@ namespace goop::foundation {
 /// Literal Hashes
 
 template<ByteType T>
-constexpr std::uint64_t XXH3_64bits_const(const T* input, std::size_t len) noexcept;
+constexpr std::uint64_t XXH3_64bits_const(const T* input, std::size_t len) noexcept; // NOLINT(readability-identifier-naming)
 
 consteval uint64_t operator""_xxh3(const char* string_literal, std::size_t size) {
     // note: this excludes the terminator null char
@@ -39,7 +38,7 @@ consteval uint64_t operator""_xxh3(const char* string_literal, std::size_t size)
 /// Basic interfaces
 
 template<ByteType T>
-constexpr std::uint64_t XXH3_64bits_const(const T* input, std::size_t len) noexcept {
+constexpr std::uint64_t XXH3_64bits_const(const T* input, std::size_t len) noexcept { // NOLINT(readability-identifier-naming)
     return XXH3_64bits_internal(
         input,
         len,
@@ -58,7 +57,7 @@ constexpr std::uint64_t XXH3_64bits_const(const T* input, std::size_t len) noexc
 }
 
 template<ByteType T, ByteType S>
-constexpr std::uint64_t XXH3_64bits_withSecret_const(
+constexpr std::uint64_t XXH3_64bits_withSecret_const( // NOLINT(readability-identifier-naming)
     const T* input,
     std::size_t len,
     const S* secret,
@@ -78,7 +77,7 @@ constexpr std::uint64_t XXH3_64bits_withSecret_const(
 }
 
 template<ByteType T>
-constexpr std::uint64_t XXH3_64bits_withSeed_const(const T* input, std::size_t len, std::uint64_t seed) noexcept {
+constexpr std::uint64_t XXH3_64bits_withSeed_const(const T* input, std::size_t len, std::uint64_t seed) noexcept { // NOLINT(readability-identifier-naming)
     if (seed == 0)
         return XXH3_64bits_const(input, len);
 
@@ -103,12 +102,12 @@ constexpr std::uint64_t XXH3_64bits_withSeed_const(const T* input, std::size_t l
 /// Convenient interfaces
 
 template<BytesType Bytes>
-constexpr std::uint64_t XXH3_64bits_const(const Bytes& input) noexcept {
+constexpr std::uint64_t XXH3_64bits_const(const Bytes& input) noexcept { // NOLINT(readability-identifier-naming)
     return XXH3_64bits_const(std::data(input), bytes_size(input));
 }
 
 template<BytesType Bytes, BytesType Secret>
-constexpr std::uint64_t XXH3_64bits_withSecret_const(const Bytes& input, const Secret& secret) noexcept {
+constexpr std::uint64_t XXH3_64bits_withSecret_const(const Bytes& input, const Secret& secret) noexcept { // NOLINT(readability-identifier-naming)
     return XXH3_64bits_withSecret_const(
         std::data(input),
         bytes_size(input),
@@ -118,7 +117,7 @@ constexpr std::uint64_t XXH3_64bits_withSecret_const(const Bytes& input, const S
 }
 
 template<BytesType Bytes>
-constexpr std::uint64_t XXH3_64bits_withSeed_const(const Bytes& input, std::uint64_t seed) noexcept {
+constexpr std::uint64_t XXH3_64bits_withSeed_const(const Bytes& input, std::uint64_t seed) noexcept { // NOLINT(readability-identifier-naming)
     return XXH3_64bits_withSeed_const(std::data(input), bytes_size(input), seed);
 }
 
@@ -129,7 +128,7 @@ constexpr std::uint64_t XXH3_64bits_withSeed_const(const Bytes& input, std::uint
  */
 
 template<HashableObject T>
-constexpr std::uint64_t XXH3_64bits_const(const T& input) noexcept {
+constexpr std::uint64_t XXH3_64bits_const(const T& input) noexcept { // NOLINT(readability-identifier-naming)
     std::array<std::byte, sizeof(T)> bytes{
         std::bit_cast<std::array<std::byte, sizeof(T)>>(input)
     };
@@ -137,8 +136,10 @@ constexpr std::uint64_t XXH3_64bits_const(const T& input) noexcept {
 }
 
 template<HashableObject T, BytesType Secret>
-constexpr std::uint64_t XXH3_64bits_withSecret_const(const T& input,
-                                                const Secret& secret) noexcept {
+constexpr std::uint64_t XXH3_64bits_withSecret_const( // NOLINT(readability-identifier-naming)
+    const T& input,
+    const Secret& secret
+) noexcept {
     std::array<std::byte, sizeof(T)> bytes{
         std::bit_cast<std::array<std::byte, sizeof(T)>>(input)
     };
@@ -151,7 +152,7 @@ constexpr std::uint64_t XXH3_64bits_withSecret_const(const T& input,
 }
 
 template<HashableObject T>
-constexpr std::uint64_t XXH3_64bits_withSeed_const(const T& input, std::uint64_t seed) noexcept {
+constexpr std::uint64_t XXH3_64bits_withSeed_const(const T& input, std::uint64_t seed) noexcept { // NOLINT(readability-identifier-naming)
     std::array<std::byte, sizeof(T)> bytes{
         std::bit_cast<std::array<std::byte, sizeof(T)>>(input)
     };
@@ -163,7 +164,7 @@ constexpr std::uint64_t XXH3_64bits_withSeed_const(const T& input, std::uint64_t
  */
 
 template<HashableObject T, std::size_t N>
-constexpr std::uint64_t XXH3_64bits_const(const T (&input)[N]) noexcept {
+constexpr std::uint64_t XXH3_64bits_const(const T (&input)[N]) noexcept { // NOLINT(readability-identifier-naming)
     std::array<std::byte, (sizeof(T) * N)> bytes{
         std::bit_cast<std::array<std::byte, (sizeof(T) * N)>>(input)
     };
@@ -171,7 +172,7 @@ constexpr std::uint64_t XXH3_64bits_const(const T (&input)[N]) noexcept {
 }
 
 template<HashableObject T, BytesType Secret, std::size_t N>
-constexpr std::uint64_t XXH3_64bits_withSecret_const(const T (&input)[N], const Secret& secret) noexcept {
+constexpr std::uint64_t XXH3_64bits_withSecret_const(const T (&input)[N], const Secret& secret) noexcept { // NOLINT(readability-identifier-naming)
     std::array<std::byte, (sizeof(T) * N)> bytes{
         std::bit_cast<std::array<std::byte, (sizeof(T) * N)>>(input)
     };
@@ -184,7 +185,7 @@ constexpr std::uint64_t XXH3_64bits_withSecret_const(const T (&input)[N], const 
 }
 
 template<HashableObject T, std::size_t N>
-constexpr std::uint64_t XXH3_64bits_withSeed_const(const T (&input)[N], std::uint64_t seed) noexcept {
+constexpr std::uint64_t XXH3_64bits_withSeed_const(const T (&input)[N], std::uint64_t seed) noexcept { // NOLINT(readability-identifier-naming)
     std::array<std::byte, (sizeof(T) * N)> bytes{
         std::bit_cast<std::array<std::byte, (sizeof(T) * N)>>(input)
     };

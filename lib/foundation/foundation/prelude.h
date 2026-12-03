@@ -1,12 +1,13 @@
 #pragma once
 
-#include <fmt/core.h>
-#include <fmt/format.h> 
-
 #include <concepts>
+#include <cstddef>
 #include <cstdlib>
 #include <tuple>
 #include <type_traits>
+
+#include <fmt/core.h>
+#include <fmt/format.h> 
 
 namespace goop {
 
@@ -40,11 +41,11 @@ DeferImpl(Invocable) -> DeferImpl<Invocable>;
 
 // Math
 
-[[nodiscard]] inline constexpr std::size_t pow2(std::size_t n) {
+[[nodiscard]] constexpr std::size_t pow2(std::size_t n) {
     return std::size_t{1} << n;
 }
 
-[[nodiscard]] inline constexpr std::size_t ceil_to_mult(std::size_t size, std::size_t multiple) {
+[[nodiscard]] constexpr std::size_t ceil_to_mult(std::size_t size, std::size_t multiple) {
     return ((size + multiple - 1) / multiple) * multiple;
 }
 
@@ -60,14 +61,10 @@ template<typename... Args>
 // Literal C-style strings with a terminator and length accessible
 //   don't use CStrImpl explicitly, instead do i.e. `const auto [tag, len] = "my string literal"_csl`
 
-namespace {
-
 struct CStrImpl {
     const char* buffer_;
     std::size_t size_;
 };
-
-} // namespace <anonymous>
 
 consteval CStrImpl operator""_csl(const char* buffer, std::size_t size) {
     return {buffer, size};
@@ -90,56 +87,58 @@ constexpr ArgsRepPack<repeat_count, Args...> arglist_rep(Args&&... args) {
     return {std::forward_as_tuple(std::forward<Args>(args)...)};
 }
 
-namespace {
-    template<typename>
-    inline constexpr bool is_args_pack_v{false};
+namespace detail {
 
-    template<std::size_t repeat_count, typename... Args>
-    inline constexpr bool is_args_pack_v<ArgsRepPack<repeat_count, Args...>>{true};
+template<typename>
+inline constexpr bool is_args_pack_v{false}; // NOLINT(readability-identifier-naming)
 
-    template<typename T, typename>
-    inline constexpr bool is_pack_constructible_v{false};
+template<std::size_t repeat_count, typename... Args>
+inline constexpr bool is_args_pack_v<ArgsRepPack<repeat_count, Args...>>{true}; // NOLINT(readability-identifier-naming)
 
-    template<typename T, std::size_t repeat_count, typename... Args>
-    inline constexpr bool is_pack_constructible_v<T, ArgsRepPack<repeat_count, Args...>>{
-        std::conditional_t<
-            repeat_count == 1,
-            std::is_constructible<T, Args&&...>,
-            std::is_constructible<T, Args&...>
-        >::value
-    };
+template<typename T, typename>
+inline constexpr bool is_pack_constructible_v{false}; // NOLINT(readability-identifier-naming)
 
-    template<typename T, typename U>
-    inline constexpr bool is_constructible_from_arg_or_args_pack_v{
-        is_args_pack_v<std::decay_t<U>>
-            ? is_pack_constructible_v<T, std::decay_t<U>>
-            : std::is_constructible_v<T, U>
-    };
-} // namespace <anonymous>
+template<typename T, std::size_t repeat_count, typename... Args>
+inline constexpr bool is_pack_constructible_v<T, ArgsRepPack<repeat_count, Args...>>{ // NOLINT(readability-identifier-naming)
+    std::conditional_t<
+        repeat_count == 1,
+        std::is_constructible<T, Args&&...>,
+        std::is_constructible<T, Args&...>
+    >::value
+};
+
+template<typename T, typename U>
+inline constexpr bool is_constructible_from_arg_or_args_pack_v{ // NOLINT(readability-identifier-naming)
+    is_args_pack_v<std::decay_t<U>>
+        ? is_pack_constructible_v<T, std::decay_t<U>>
+        : std::is_constructible_v<T, U>
+};
+
+} // namespace detail
 
 template<typename T, typename... Args>
 concept constructible_from_arg_or_args_pack
-    = (is_constructible_from_arg_or_args_pack_v<T, Args> && ...);
+    = (detail::is_constructible_from_arg_or_args_pack_v<T, Args> && ...);
 
 template<typename>
-inline constexpr std::size_t repeat_count_v{1};
+inline constexpr std::size_t repeat_count_v{1}; // NOLINT(readability-identifier-naming)
 
 template<std::size_t repeat_count, typename... Args>
-inline constexpr std::size_t repeat_count_v<ArgsRepPack<repeat_count, Args...>>{repeat_count};
+inline constexpr std::size_t repeat_count_v<ArgsRepPack<repeat_count, Args...>>{repeat_count}; // NOLINT(readability-identifier-naming)
 
 template<typename... ArgsRepPacks>
-inline constexpr std::size_t args_packs_count_v{
+inline constexpr std::size_t args_packs_count_v{ // NOLINT(readability-identifier-naming)
     (... + repeat_count_v<std::decay_t<ArgsRepPacks>>)
 };
 
 template<std::size_t flat_index, std::size_t... nested_index_counts>
 constexpr std::size_t find_nested_index_from_flat_index() {
-    constexpr std::size_t nested_counts[] = {nested_index_counts...};
+    constexpr std::size_t NESTED_COUNTS[] = {nested_index_counts...};
 
     std::size_t flat_i{flat_index};
     std::size_t nested_i{0};
 
-    for (std::size_t nested_count : nested_counts) {
+    for (std::size_t nested_count : NESTED_COUNTS) {
         if (flat_i < nested_count)
             break;
 
@@ -154,8 +153,8 @@ template<typename T, typename U>
 T ctor_from_arg_or_args_pack(U&& u) {
     using DecayedU = std::decay_t<U>;
 
-    if constexpr (is_args_pack_v<DecayedU>) {
-        if constexpr (!is_pack_constructible_v<T, DecayedU>) {
+    if constexpr (detail::is_args_pack_v<DecayedU>) {
+        if constexpr (!detail::is_pack_constructible_v<T, DecayedU>) {
             static_assert(false, "Bad arguments received in an arglist or arglist_rep.");
         } else if constexpr (repeat_count_v<DecayedU> == 1) {
             return std::make_from_tuple<T>(std::move(u.tuple_));

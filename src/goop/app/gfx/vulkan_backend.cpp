@@ -1,24 +1,45 @@
 #include <goop/app/gfx/vulkan_backend.h>
 
-#include <foundation/serialization.h>
-#include <foundation/thread.h>
-#include <foundation/xxh3.h>
-
-#include <cwalk.h>
-#include <SDL3/SDL_vulkan.h>
-#include <shaderc/shaderc.hpp>
-
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <expected>
 #include <functional>
 #include <inplace_vector>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <span>
+#include <stop_token>
 #include <string_view>
+#include <system_error>
+#include <thread>
+#include <utility>
+
+#include <cwalk.h>
+#include <fmt/format.h>
+#include <SDL3/SDL_vulkan.h>
+#include <shaderc/env.h>
+#include <shaderc/shaderc.h>
+#include <shaderc/shaderc.hpp>
+#include <shaderc/status.h>
+#include <volk.h>
+#include <vk_mem_alloc.h>
+
+#include <foundation/memory.h>
+#include <foundation/serialization.h>
+#include <foundation/thread.h>
+#include <foundation/xxh3.h>
+
+#include <goop/app/gfx/gfx_image.h>
+#include <goop/app/gfx/gfx_vertex.h>
+#include <goop/app/gfx/gpu_buffer.h>
+#include <goop/app/gfx/gpu_image.h>
+#include <goop/app/gfx/vulkan_frame_resources.h>
 
 #ifdef __clang__
 #pragma clang diagnostic ignored "-Wmissing-designated-field-initializers"
@@ -53,7 +74,7 @@ VulkanBackend::~VulkanBackend() {
 
 bool VulkanBackend::initialize(
     SDL_Window& sdl_window,
-    std::inplace_vector<const char*, 8>&& instance_extensions
+    std::inplace_vector<const char*, 8> instance_extensions
 ) {
     fmt::print("goop: Initializing volk\n");
 
@@ -108,7 +129,7 @@ bool VulkanBackend::initialize(
     VkApplicationInfo vk_app_info{
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName = "goop",
-        .apiVersion = VULKAN_VERSION
+        .apiVersion = VULKAN_VERSION,
     };
 
     VkDebugUtilsMessengerCreateInfoEXT vk_debug_info{
@@ -120,7 +141,7 @@ bool VulkanBackend::initialize(
         .messageType =
             VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
             VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
-        .pfnUserCallback = vulkan_debug_callback
+        .pfnUserCallback = vulkan_debug_callback,
     };
 
     VkInstanceCreateInfo vk_instance_create_info{
@@ -130,7 +151,7 @@ bool VulkanBackend::initialize(
         .enabledLayerCount = static_cast<std::uint32_t>(vk_layers.size()),
         .ppEnabledLayerNames = vk_layers.data(),
         .enabledExtensionCount = static_cast<std::uint32_t>(instance_extensions.size()),
-        .ppEnabledExtensionNames = instance_extensions.data()
+        .ppEnabledExtensionNames = instance_extensions.data(),
     };
 
     fmt::print("goop: Creating Vulkan Instance\n");
@@ -293,7 +314,7 @@ bool VulkanBackend::initialize(
     for (std::size_t i{0}; i < queue_family_count; ++i) {
         const VkQueueFamilyProperties2& properties = queue_family_properties[i];
 
-        if (!(properties.queueFamilyProperties.queueFlags & VK_QUEUE_GRAPHICS_BIT))
+        if ((properties.queueFamilyProperties.queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0u)
             continue;
 
         VkBool32 has_presentation{VK_FALSE};
@@ -304,7 +325,7 @@ bool VulkanBackend::initialize(
             &has_presentation
         );
 
-        if (has_presentation) {
+        if (has_presentation != 0u) {
             graphics_queue_family_index = i;
             fmt::print("goop: Found appropriate graphics queue family at index: {}\n", i);
             break;
@@ -325,41 +346,41 @@ bool VulkanBackend::initialize(
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex = static_cast<std::uint32_t>(graphics_queue_family_index),
         .queueCount = 1,
-        .pQueuePriorities = queue_priorities.data()
+        .pQueuePriorities = queue_priorities.data(),
     };
 
     // Vulkan Device Features
 
     VkPhysicalDeviceVulkan14Features supported_features_1_4{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
-        .pNext = VK_NULL_HANDLE
+        .pNext = VK_NULL_HANDLE,
     };
     VkPhysicalDeviceVulkan13Features supported_features_1_3{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-        .pNext = &supported_features_1_4
+        .pNext = &supported_features_1_4,
     };
     VkPhysicalDeviceVulkan12Features supported_features_1_2{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-        .pNext = &supported_features_1_3
+        .pNext = &supported_features_1_3,
     };
     VkPhysicalDeviceFeatures2 supported_features{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-        .pNext = &supported_features_1_2
+        .pNext = &supported_features_1_2,
     };
     vkGetPhysicalDeviceFeatures2(
         vk_physical_device_,
         &supported_features
     );
 
-    if (!supported_features_1_3.synchronization2) {
+    if (supported_features_1_3.synchronization2 == 0u) {
         fmt::print(stderr, "Missing required physical device feature: synchronization2\n");
         teardown();
         return false;
-    } else if (!supported_features_1_3.dynamicRendering) {\
+    } else if (supported_features_1_3.dynamicRendering == 0u) {\
         fmt::print(stderr, "Missing required physical device feature: dynamicRendering\n");
         teardown();
         return false;
-    } else if (!supported_features_1_2.timelineSemaphore) {\
+    } else if (supported_features_1_2.timelineSemaphore == 0u) {\
         fmt::print(stderr, "Missing required physical device feature: timelineSemaphore\n");
         teardown();
         return false;
@@ -367,22 +388,22 @@ bool VulkanBackend::initialize(
 
     VkPhysicalDeviceVulkan14Features features_1_4{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
-        .pNext = VK_NULL_HANDLE
+        .pNext = VK_NULL_HANDLE,
     };
     VkPhysicalDeviceVulkan13Features features_1_3{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
         .pNext = &features_1_4,
         .synchronization2 = VK_TRUE,
-        .dynamicRendering = VK_TRUE
+        .dynamicRendering = VK_TRUE,
     };
     VkPhysicalDeviceVulkan12Features features_1_2{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
         .pNext = &features_1_3,
-        .timelineSemaphore = VK_TRUE
+        .timelineSemaphore = VK_TRUE,
     };
     VkPhysicalDeviceFeatures2 features{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-        .pNext = &features_1_2
+        .pNext = &features_1_2,
     };
     vkGetPhysicalDeviceFeatures2(
         vk_physical_device_,
@@ -395,7 +416,7 @@ bool VulkanBackend::initialize(
     // Vulkan Device Extensions
 
     const std::inplace_vector<const char*, 1> device_extensions{
-        VK_KHR_SWAPCHAIN_EXTENSION_NAME
+        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
     };
 
     for (std::size_t i{0}; i < device_extensions.size(); ++i) {
@@ -413,7 +434,7 @@ bool VulkanBackend::initialize(
         .pQueueCreateInfos = &graphics_queue_info,
         .enabledExtensionCount = static_cast<std::uint32_t>(device_extensions.size()),
         .ppEnabledExtensionNames = device_extensions.data(),
-        .pEnabledFeatures = VK_NULL_HANDLE // they're set in pNext instead
+        .pEnabledFeatures = VK_NULL_HANDLE, // they're set in pNext instead
     };
     VkResult create_device_result{vkCreateDevice(
         vk_physical_device_,
@@ -459,7 +480,7 @@ bool VulkanBackend::initialize(
         .device = vk_device_,
         .pVulkanFunctions = &vma_functions_info,
         .instance = vk_instance_,
-        .vulkanApiVersion = VULKAN_VERSION
+        .vulkanApiVersion = VULKAN_VERSION,
     };
 
     vmaImportVulkanFunctionsFromVolk(
@@ -507,7 +528,7 @@ bool VulkanBackend::initialize(
     VkPipelineLayoutCreateInfo pipeline_layout_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 0,
-        .pushConstantRangeCount = 0
+        .pushConstantRangeCount = 0,
     };
     VkResult create_pipeline_layout_result{vkCreatePipelineLayout(
         vk_device_,
@@ -541,11 +562,11 @@ bool VulkanBackend::initialize(
     VkSemaphoreTypeCreateInfo timeline_semaphore_type_info{
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
         .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
-        .initialValue = static_cast<std::uint64_t>(MAX_FRAMES_IN_FLIGHT) // start signaled
+        .initialValue = static_cast<std::uint64_t>(MAX_FRAMES_IN_FLIGHT), // start signaled
     };
     VkSemaphoreCreateInfo timeline_semaphore_info{
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-        .pNext = &timeline_semaphore_type_info
+        .pNext = &timeline_semaphore_type_info,
     };
     VkResult create_timeline_semaphore_result{vkCreateSemaphore(
         vk_device_,
@@ -564,7 +585,7 @@ bool VulkanBackend::initialize(
 
     for (VulkanFrameResources& resources : frame_resources_) {
         VkSemaphoreCreateInfo semaphore_info{
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
         };
         VkResult create_semaphore_result{vkCreateSemaphore(
             vk_device_,
@@ -590,7 +611,7 @@ bool VulkanBackend::initialize(
     VkCommandPoolCreateInfo transient_command_pool_info{
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-        .queueFamilyIndex = static_cast<std::uint32_t>(graphics_queue_family_index)
+        .queueFamilyIndex = static_cast<std::uint32_t>(graphics_queue_family_index),
     };
     VkResult create_transient_command_pool_result{vkCreateCommandPool(
         vk_device_,
@@ -613,7 +634,7 @@ bool VulkanBackend::initialize(
     for (VulkanFrameResources& resources : frame_resources_) {
         VkCommandPoolCreateInfo resource_command_pool_info{
             .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-            .queueFamilyIndex = static_cast<std::uint32_t>(graphics_queue_family_index)
+            .queueFamilyIndex = static_cast<std::uint32_t>(graphics_queue_family_index),
         };
         VkResult create_resource_command_pool_result{vkCreateCommandPool(
             vk_device_,
@@ -635,7 +656,7 @@ bool VulkanBackend::initialize(
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
             .commandPool = resources.command_pool_,
             .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            .commandBufferCount = 1
+            .commandBufferCount = 1,
         };
         VkResult allocate_command_buffers_result{vkAllocateCommandBuffers(
             vk_device_,
@@ -674,7 +695,7 @@ void VulkanBackend::teardown() {
 
     fmt::print("goop: Tearing down Vulkan\n");
 
-    if (vk_timeline_semaphore_) {
+    if (vk_timeline_semaphore_ != VK_NULL_HANDLE) {
         vkDestroySemaphore(
             vk_device_,
             vk_timeline_semaphore_,
@@ -701,7 +722,7 @@ void VulkanBackend::teardown() {
         VK_NULL_HANDLE
     ); // destroys buffers as well
 
-    if (vk_pipeline_layout_) {
+    if (vk_pipeline_layout_ != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(
             vk_device_,
             vk_pipeline_layout_,
@@ -709,7 +730,7 @@ void VulkanBackend::teardown() {
         );
     }
 
-    if (vk_pipeline_) {
+    if (vk_pipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(vk_device_, vk_pipeline_, VK_NULL_HANDLE);
     }
 
@@ -811,7 +832,7 @@ bool VulkanBackend::load_data() {
         .width_ = 1,
         .height_ = 1,
         .channels_ = 4,
-        .data_ = reinterpret_cast<std::byte*>(&white_pixel_data)
+        .data_ = reinterpret_cast<std::byte*>(&white_pixel_data),
     };
 
     { VkCommandBuffer white_image_command_buffer{start_transient_command_buffer()};
@@ -841,7 +862,7 @@ bool VulkanBackend::load_data() {
         .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
         .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-        .compareEnable = VK_FALSE
+        .compareEnable = VK_FALSE,
     };
     VkResult create_sampler_result{vkCreateSampler(
         vk_device_,
@@ -861,7 +882,7 @@ bool VulkanBackend::load_data() {
     vk_samplers_.push_back(sampler);
     gfx_textures_.push_back({
         .image_id_ = white_image_pixel_id_,
-        .sampler_id_ = vk_samplers_.size()
+        .sampler_id_ = vk_samplers_.size(),
     });
 
     return true;
@@ -872,7 +893,7 @@ void VulkanBackend::set_swapchain_needs_recreation() {
 }
 
 bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) {
-    VkSurfaceCapabilitiesKHR surface_capabilities{};
+    VkSurfaceCapabilitiesKHR surface_capabilities;
     VkResult get_surface_capabilities_result{vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
         vk_physical_device_,
         vk_surface_,
@@ -899,13 +920,13 @@ bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) 
         .imageColorSpace = vk_swapchain_color_space_,
         .imageExtent{
             .width = width,
-            .height = height
+            .height = height,
         },
         .imageArrayLayers = 1,
         .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
         .preTransform = surface_capabilities.currentTransform,
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
-        .presentMode = VK_PRESENT_MODE_FIFO_KHR
+        .presentMode = VK_PRESENT_MODE_FIFO_KHR,
     };
 
     VkResult create_swapchain_result{vkCreateSwapchainKHR(
@@ -965,8 +986,8 @@ bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) 
                 .baseMipLevel = 0,
                 .levelCount = 1,
                 .baseArrayLayer = 0,
-                .layerCount = 1
-            }
+                .layerCount = 1,
+            },
         };
         VkResult create_image_view_result{vkCreateImageView(
             vk_device_,
@@ -987,7 +1008,7 @@ bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) 
     vk_render_complete_semaphores_.resize(images_count);
     for (VkSemaphore& semaphore : vk_render_complete_semaphores_) {
         VkSemaphoreCreateInfo semaphore_info{
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
         };
         VkResult create_semaphore_result{vkCreateSemaphore(
             vk_device_,
@@ -1010,18 +1031,18 @@ bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) 
         .extent{
             .width = width,
             .height = height,
-            .depth = 1
+            .depth = 1,
         },
         .mipLevels = 1,
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
         .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
     VmaAllocationCreateInfo allocation_info{
         .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO
+        .usage = VMA_MEMORY_USAGE_AUTO,
     };
     VkResult vma_create_depth_buffer_image_result{vmaCreateImage(
         vma_,
@@ -1044,8 +1065,8 @@ bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) 
         .subresourceRange{
             .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
             .levelCount = 1,
-            .layerCount = 1
-        }
+            .layerCount = 1,
+        },
     };
     VkResult create_depth_buffer_image_view_result{vkCreateImageView(
         vk_device_,
@@ -1087,7 +1108,7 @@ void VulkanBackend::teardown_swapchain() {
         vk_swapchain_ = VK_NULL_HANDLE;
     }
 
-    if (vk_depth_image_view_) {
+    if (vk_depth_image_view_ != VK_NULL_HANDLE) {
         vkDestroyImageView(
             vk_device_,
             vk_depth_image_view_,
@@ -1166,7 +1187,7 @@ VkShaderModule VulkanBackend::create_shader(
     compilation_options.SetOptimizationLevel(shaderc_optimization_level_performance);
 
     shaderc::CompilationResult compilation_result{compiler.CompileGlslToSpv(
-        shader_source.data(),
+        shader_source.data(), // NOLINT(bugprone-suspicious-stringview-data-usage)
         kind,
         filepath,
         compilation_options
@@ -1187,7 +1208,7 @@ VkShaderModule VulkanBackend::create_shader(
     VkShaderModuleCreateInfo shader_create_info{
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
         .codeSize = shader_size,
-        .pCode = compilation_result.cbegin()
+        .pCode = compilation_result.cbegin(),
     };
 
     VkShaderModule shader_module{VK_NULL_HANDLE};
@@ -1215,47 +1236,47 @@ VkPipeline VulkanBackend::create_pipeline() const {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
             .stage = VK_SHADER_STAGE_VERTEX_BIT,
             .module = vk_vertex_shader_,
-            .pName = entrypoint
+            .pName = entrypoint,
         },
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
             .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
             .module = vk_fragment_shader_,
-            .pName = entrypoint
-        }
+            .pName = entrypoint,
+        },
     };
 
     VkPipelineVertexInputStateCreateInfo vertex_input_state_info{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
     };
     VkPipelineInputAssemblyStateCreateInfo input_assembly_state_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
     };
     VkPipelineDepthStencilStateCreateInfo depth_stencil_state_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .depthTestEnable = VK_TRUE,
         .depthWriteEnable = VK_TRUE,
         .depthCompareOp = VK_COMPARE_OP_LESS,
-        .stencilTestEnable = VK_FALSE
+        .stencilTestEnable = VK_FALSE,
     };
     VkPipelineViewportStateCreateInfo viewport_state_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
         .viewportCount = 1,
         .pViewports = VK_NULL_HANDLE,
         .scissorCount = 1,
-        .pScissors = VK_NULL_HANDLE
+        .pScissors = VK_NULL_HANDLE,
     };
     VkPipelineRasterizationStateCreateInfo rasterization_state_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
         .polygonMode = VK_POLYGON_MODE_FILL,
         .cullMode = VK_CULL_MODE_BACK_BIT,
         .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-        .lineWidth = 1.0f
+        .lineWidth = 1.0f,
     };
     VkPipelineMultisampleStateCreateInfo multisample_state_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
     };
     VkPipelineColorBlendAttachmentState color_blend_attachment{
         .blendEnable = VK_FALSE,
@@ -1263,27 +1284,27 @@ VkPipeline VulkanBackend::create_pipeline() const {
             VK_COLOR_COMPONENT_R_BIT |
             VK_COLOR_COMPONENT_G_BIT |
             VK_COLOR_COMPONENT_B_BIT |
-            VK_COLOR_COMPONENT_A_BIT
+            VK_COLOR_COMPONENT_A_BIT,
     };
     VkPipelineColorBlendStateCreateInfo color_blend_state_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         .attachmentCount = 1,
-        .pAttachments = &color_blend_attachment
+        .pAttachments = &color_blend_attachment,
     };
     std::inplace_vector<VkDynamicState, 2> dynamic_state{
         VK_DYNAMIC_STATE_VIEWPORT,
-        VK_DYNAMIC_STATE_SCISSOR
+        VK_DYNAMIC_STATE_SCISSOR,
     };
     VkPipelineDynamicStateCreateInfo dynamic_state_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
         .dynamicStateCount = static_cast<std::uint32_t>(dynamic_state.size()),
-        .pDynamicStates = dynamic_state.data()
+        .pDynamicStates = dynamic_state.data(),
     };
     VkPipelineRenderingCreateInfo rendering_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
         .colorAttachmentCount = 1,
         .pColorAttachmentFormats = &vk_swapchain_color_format_,
-        .depthAttachmentFormat = DEPTH_BUFFER_FORMAT
+        .depthAttachmentFormat = DEPTH_BUFFER_FORMAT,
     };
 
     VkGraphicsPipelineCreateInfo pipeline_info{
@@ -1300,7 +1321,7 @@ VkPipeline VulkanBackend::create_pipeline() const {
         .pColorBlendState = &color_blend_state_info,
         .pDynamicState = &dynamic_state_info,
         .layout = vk_pipeline_layout_,
-        .renderPass = VK_NULL_HANDLE // when using dynamic rendering, use pNext instead
+        .renderPass = VK_NULL_HANDLE, // when using dynamic rendering, use pNext instead
     };
     VkPipeline pipeline;
     VkResult create_pipeline_result{vkCreateGraphicsPipelines(
@@ -1336,17 +1357,17 @@ std::pair<std::size_t, GpuBuffer> VulkanBackend::create_image(
         .extent{
             .width = image.width_,
             .height = image.height_,
-            .depth = 1
+            .depth = 1,
         },
         .mipLevels = 1,
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
         .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
     VmaAllocationCreateInfo allocation_info{
-        .usage = VMA_MEMORY_USAGE_AUTO
+        .usage = VMA_MEMORY_USAGE_AUTO,
     };
     VkResult create_image_result{vmaCreateImage(
         vma_,
@@ -1373,8 +1394,8 @@ std::pair<std::size_t, GpuBuffer> VulkanBackend::create_image(
         .subresourceRange{
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
             .levelCount = 1,
-            .layerCount = 1
-        }
+            .layerCount = 1,
+        },
     };
     VkResult create_image_view_result{vkCreateImageView(
         vk_device_,
@@ -1405,17 +1426,19 @@ std::pair<std::size_t, GpuBuffer> VulkanBackend::create_image(
             .baseMipLevel = 0,
             .levelCount = 1,
             .baseArrayLayer = 0,
-            .layerCount = 1
-        }
+            .layerCount = 1,
+        },
     };
     VkDependencyInfo transfer_dependency_info{
         .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
         .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &transfer_barrier
+        .pImageMemoryBarriers = &transfer_barrier,
     };
     vkCmdPipelineBarrier2(command_buffer, &transfer_dependency_info);
 
-    const std::size_t total_bytes{image.width_ * image.height_ * image.channels_};
+    const std::size_t total_bytes{static_cast<std::size_t>(
+        image.width_ * image.height_ * image.channels_
+    )};
     GpuBuffer staging_buffer{create_buffer(
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
         total_bytes,
@@ -1434,13 +1457,13 @@ std::pair<std::size_t, GpuBuffer> VulkanBackend::create_image(
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
             .mipLevel = 0,
             .baseArrayLayer = 0,
-            .layerCount = 1
+            .layerCount = 1,
         },
         .imageExtent{
             .width = image.width_,
             .height = image.height_,
-            .depth = 1
-        }
+            .depth = 1,
+        },
     };
     vkCmdCopyBufferToImage(
         command_buffer,
@@ -1465,13 +1488,13 @@ std::pair<std::size_t, GpuBuffer> VulkanBackend::create_image(
             .baseMipLevel = 0,
             .levelCount = 1,
             .baseArrayLayer = 0,
-            .layerCount = 1
-        }
+            .layerCount = 1,
+        },
     };
     VkDependencyInfo shader_read_dependency_info{
         .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
         .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &shader_read_barrier
+        .pImageMemoryBarriers = &shader_read_barrier,
     };
     vkCmdPipelineBarrier2(
         command_buffer,
@@ -1494,11 +1517,11 @@ GpuBuffer VulkanBackend::create_buffer(
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = total_bytes,
         .usage = buffer_usage,
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
     VmaAllocationCreateInfo allocation_info{
         .flags = mappable ? VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT : 0u,
-        .usage = vma_memory_usage
+        .usage = vma_memory_usage,
     };
     VkResult create_buffer_result{vmaCreateBuffer(
         vma_,
@@ -1517,10 +1540,10 @@ GpuBuffer VulkanBackend::create_buffer(
         return GpuBuffer{};
     }
 
-    if (buffer_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) {
+    if ((buffer_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0u) {
         VkBufferDeviceAddressInfo vertex_bda_info{
             .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
-            .buffer = gpu_buffer.vk_buffer_
+            .buffer = gpu_buffer.vk_buffer_,
         };
         gpu_buffer.device_address_ = vkGetBufferDeviceAddress(
             vk_device_,
@@ -1564,7 +1587,7 @@ VkCommandBuffer VulkanBackend::start_transient_command_buffer() {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = vk_transient_command_pool_,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount = 1
+        .commandBufferCount = 1,
     };
     VkResult allocate_command_buffers_result{vkAllocateCommandBuffers(
         vk_device_,
@@ -1582,7 +1605,7 @@ VkCommandBuffer VulkanBackend::start_transient_command_buffer() {
 
     VkCommandBufferBeginInfo command_buffer_begin_info{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
     };
     VkResult begin_command_buffer_result{vkBeginCommandBuffer(
         transient_command_buffer,
@@ -1612,7 +1635,7 @@ void VulkanBackend::submit_transient_command_buffer(VkCommandBuffer transient_co
     VkSubmitInfo submit_info{
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = 1,
-        .pCommandBuffers = &transient_command_buffer
+        .pCommandBuffers = &transient_command_buffer,
     };
     vkQueueSubmit(
         vk_graphics_queue_,
@@ -1651,7 +1674,7 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
         .semaphoreCount = 1,
         .pSemaphores = &vk_timeline_semaphore_,
-        .pValues = &current_wait_value
+        .pValues = &current_wait_value,
     };
     vkWaitSemaphores(
         vk_device_,
@@ -1693,7 +1716,7 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
 
     VkCommandBufferBeginInfo command_buffer_begin_info{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
     };
     vkBeginCommandBuffer(
         current_resources.command_buffer_,
@@ -1715,8 +1738,8 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
                     .baseMipLevel = 0,
                     .levelCount = 1,
                     .baseArrayLayer = 0,
-                    .layerCount = 1
-                }
+                    .layerCount = 1,
+                },
             },
             {
                 .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -1734,14 +1757,14 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
                     .baseMipLevel = 0,
                     .levelCount = 1,
                     .baseArrayLayer = 0,
-                    .layerCount = 1
-                }
-            }
+                    .layerCount = 1,
+                },
+            },
         };
         VkDependencyInfo dependency_info{
             .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
             .imageMemoryBarrierCount = static_cast<std::uint32_t>(layout_barriers.size()),
-            .pImageMemoryBarriers = layout_barriers.data()
+            .pImageMemoryBarriers = layout_barriers.data(),
         };
         vkCmdPipelineBarrier2(
             current_resources.command_buffer_,
@@ -1760,10 +1783,10 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
                         0.01f,
                         0.01f,
                         0.01f,
-                        1.0f
-                    }
-                }
-            }
+                        1.0f,
+                    },
+                },
+            },
         };
         VkRenderingAttachmentInfo depth_attachment_info{
             .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -1774,26 +1797,26 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
             .clearValue{
                 .depthStencil{
                     .depth = 1.0f,
-                    .stencil = 0
-                }
-            }
+                    .stencil = 0,
+                },
+            },
         };
         VkRenderingInfo rendering_info{
             .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
             .renderArea{
                 .offset{
                     .x = std::int32_t{0},
-                    .y = std::int32_t{0}
+                    .y = std::int32_t{0},
                 },
                 .extent{
                     .width = vk_swapchain_width_,
-                    .height = vk_swapchain_height_
-                }
+                    .height = vk_swapchain_height_,
+                },
             },
             .layerCount = 1,
             .colorAttachmentCount = 1,
             .pColorAttachments = &color_attachment_info,
-            .pDepthAttachment = &depth_attachment_info
+            .pDepthAttachment = &depth_attachment_info,
         };
         vkCmdBeginRendering(
             current_resources.command_buffer_,
@@ -1804,7 +1827,7 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
                 .x = 0.0f,
                 .y = 0.0f,
                 .width = static_cast<float>(vk_swapchain_width_),
-                .height = static_cast<float>(vk_swapchain_height_)
+                .height = static_cast<float>(vk_swapchain_height_),
             };
             vkCmdSetViewport(
                 current_resources.command_buffer_,
@@ -1816,12 +1839,12 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
             VkRect2D scissor{
                 .offset{
                     .x = std::int32_t{0},
-                    .y = std::int32_t{0}
+                    .y = std::int32_t{0},
                 },
                 .extent{
                     .width = vk_swapchain_width_,
-                    .height = vk_swapchain_height_
-                }
+                    .height = vk_swapchain_height_,
+                },
             };
             vkCmdSetScissor(
                 current_resources.command_buffer_,
@@ -1859,13 +1882,13 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
                 .baseMipLevel = 0,
                 .levelCount = 1,
                 .baseArrayLayer = 0,
-                .layerCount = 1
-            }
+                .layerCount = 1,
+            },
         };
         VkDependencyInfo present_dependency_info{
             .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
             .imageMemoryBarrierCount = 1,
-            .pImageMemoryBarriers = &present_layout_barrier
+            .pImageMemoryBarriers = &present_layout_barrier,
         };
         vkCmdPipelineBarrier2(
             current_resources.command_buffer_,
@@ -1877,24 +1900,24 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
     VkSemaphoreSubmitInfo image_acquire_wait_info{
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
         .semaphore = current_image_acquired_semaphore,
-        .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+        .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
     };
     std::inplace_vector<VkSemaphoreSubmitInfo, 2> semaphore_signals{
         {
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore = vk_render_complete_semaphores_[current_image_index],
-            .stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT
+            .stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
         },
         {
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore = vk_timeline_semaphore_,
             .value = current_signal_value,
-            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
-        }
+            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+        },
     };
     VkCommandBufferSubmitInfo command_buffer_submit_info{
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-        .commandBuffer = current_resources.command_buffer_
+        .commandBuffer = current_resources.command_buffer_,
     };
     VkSubmitInfo2 submit_info{
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
@@ -1903,7 +1926,7 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
         .commandBufferInfoCount = 1,
         .pCommandBufferInfos = &command_buffer_submit_info,
         .signalSemaphoreInfoCount = static_cast<std::uint32_t>(semaphore_signals.size()),
-        .pSignalSemaphoreInfos = semaphore_signals.data()
+        .pSignalSemaphoreInfos = semaphore_signals.data(),
     };
     vkQueueSubmit2(
         vk_graphics_queue_,
@@ -1919,7 +1942,7 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
         .swapchainCount = 1,
         .pSwapchains = &vk_swapchain_,
         .pImageIndices = &current_image_index,
-        .pResults = VK_NULL_HANDLE
+        .pResults = VK_NULL_HANDLE,
     };
     VkResult queue_present_result{vkQueuePresentKHR(
         vk_graphics_queue_,

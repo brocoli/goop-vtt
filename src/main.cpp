@@ -1,16 +1,26 @@
 #include <foundation/prelude.h>
 
-#include <goop/app/application.h>
+#include <expected>
+#include <memory>
+#include <system_error>
+#include <utility>
+
+#include <cwalk.h>
 
 #include <foundation/memory.h>
 #include <foundation/name.h>
 
-#include <cwalk.h>
+#include <goop/app/application.h>
 
 namespace goop::app {
 
+extern foundation::MemCentral* g_MemCentral;
+extern foundation::NameCentral* g_NameCentral;
+
 foundation::MemCentral* g_MemCentral{nullptr};
 foundation::NameCentral* g_NameCentral{nullptr};
+
+namespace {
 
 void create_globals() {
     using BulkArena = foundation::Arena<foundation::BulkKind>;
@@ -38,6 +48,8 @@ void destroy_globals() {
     delete g_NameCentral;
     delete g_MemCentral;
 }
+
+} // namespace <anonymous>
 
 } // namespace goop
 

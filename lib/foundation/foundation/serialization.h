@@ -1,13 +1,14 @@
 #pragma once
 
-#include <foundation/memory.h>
-
-#include <cwalk.h>
-
+#include <cstddef>
 #include <fstream>
 #include <ios>
 #include <optional>
 #include <string_view>
+
+#include <cwalk.h>
+
+#include <foundation/memory.h>
 
 namespace goop::foundation {
 

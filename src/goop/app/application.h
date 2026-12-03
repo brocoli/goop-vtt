@@ -29,7 +29,7 @@ private:
     alignas(std::hardware_destructive_interference_size)
     std::atomic<std::array<std::uint32_t, 2>> window_dimensions_{{
         std::uint32_t{1280},
-        std::uint32_t{720}
+        std::uint32_t{720},
     }};
 };
 

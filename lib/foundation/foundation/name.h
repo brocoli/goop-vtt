@@ -2,22 +2,23 @@
 
 #include <foundation/prelude.h>
 
-#include <foundation/memory.h>
-#include <foundation/xxh3.h>
-
-#include <ankerl/unordered_dense.h>
-
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string_view>
 #include <utility>
+
+#include <ankerl/unordered_dense.h>
+
+#include <foundation/memory.h>
+#include <foundation/xxh3.h>
 
 namespace goop::foundation {
 
 class NameCentral;
 
-namespace {
+namespace detail {
 
 struct UniqueName {
 public:
@@ -95,7 +96,7 @@ private:
     BulkArena& arena_;
 };
 
-} // namespace <anonymous>
+} // namespace detail
 
 class Name {
 public:
@@ -121,9 +122,9 @@ public:
 private:
     friend class NameCentral;
 
-    explicit Name(const UniqueName* unique_name) : unique_name_(unique_name) {}
+    explicit Name(const detail::UniqueName* unique_name) : unique_name_(unique_name) {}
 
-    const UniqueName* unique_name_{nullptr};
+    const detail::UniqueName* unique_name_{nullptr};
 };
 
 class NameCentral {
@@ -133,14 +134,14 @@ public:
     NameCentral(MemCentral& mc, std::unique_ptr<BulkArena>&& arena) :
         mc_(mc),
         arena_(std::move(arena)),
-        unique_name_set_(AnkerlNameArenaAllocator<const UniqueName*>{
+        unique_name_set_(detail::AnkerlNameArenaAllocator<const detail::UniqueName*>{
             mc_,
-            *arena_.get()
+            *arena_
         })
     {}
 
     ~NameCentral() {
-        mc_.ensure_arena_unused(*arena_.get());
+        mc_.ensure_arena_unused(*arena_);
     }
 
     NameCentral(const NameCentral&) = delete;
@@ -154,21 +155,21 @@ public:
         if (it != unique_name_set_.end())
             return Name{*it};
 
-        const UniqueName* new_unique_name{make_unique_name(name_string)};
+        const detail::UniqueName* new_unique_name{make_unique_name(name_string)};
         unique_name_set_.insert(new_unique_name);
 
         return Name{new_unique_name};
     }
 
 private:
-    const UniqueName* make_unique_name(std::string_view name_string) {
+    const detail::UniqueName* make_unique_name(std::string_view name_string) {
         std::uint64_t hash{XXH3_64bits_const(name_string)};
         std::size_t size{name_string.size()};
 
-        UniqueName* unique_name{mc_.allocate_flexible<UniqueName>(
-            *arena_.get(),
-            sizeof(UniqueName) + size + 1,
-            alignof(UniqueName),
+        detail::UniqueName* unique_name{mc_.allocate_flexible<detail::UniqueName>(
+            *arena_,
+            sizeof(detail::UniqueName) + size + 1,
+            alignof(detail::UniqueName),
             hash,
             static_cast<uint16_t>(size)
         )};
@@ -181,12 +182,12 @@ private:
     }
 
     MemCentral& mc_;
-    const std::unique_ptr<BulkArena> arena_; // owning
+    const std::unique_ptr<BulkArena> arena_; // NOLINT(readability-identifier-naming)
     ankerl::unordered_dense::set<
-        const UniqueName*,
-        AnkerlUniqueNameHash,
-        AnkerlUniqueNameEq,
-        AnkerlNameArenaAllocator<const UniqueName*>
+        const detail::UniqueName*,
+        detail::AnkerlUniqueNameHash,
+        detail::AnkerlUniqueNameEq,
+        detail::AnkerlNameArenaAllocator<const detail::UniqueName*>
     > unique_name_set_;
 };
 

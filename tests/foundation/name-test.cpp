@@ -1,9 +1,16 @@
-#include <foundation/name.h>
+#include <cstring>
+#include <expected>
+#include <memory>
+#include <string_view>
+#include <system_error>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <cstring>
-#include <string_view>
+#include <foundation/memory.h>
+#include <foundation/xxh3.h>
+
+#include <foundation/name.h>
 
 using namespace goop;
 using namespace goop::foundation;
@@ -13,20 +20,20 @@ namespace {
 struct NameTestFixture {
     NameTestFixture() {
         std::expected<std::unique_ptr<Arena<BulkKind>>, std::error_code> arena_result{
-            mc.new_bulk_arena(pow2(10), pow2(6))
+            mc_.new_bulk_arena(pow2(10), pow2(6))
         };
         REQUIRE(arena_result.has_value());
 
-        nc = new NameCentral(mc, std::move(arena_result.value()));
-        REQUIRE(nc != nullptr);
+        nc_ = new NameCentral(mc_, std::move(arena_result.value()));
+        REQUIRE(nc_ != nullptr);
     }
 
     ~NameTestFixture() {
-        delete nc;
+        delete nc_;
     }
 
-    MemCentral mc{};
-    NameCentral* nc{nullptr};
+    MemCentral mc_{};
+    NameCentral* nc_{nullptr};
 };
 
 TEST_CASE(
@@ -47,9 +54,9 @@ TEST_CASE_METHOD(NameTestFixture,
     "NameCentral: Interning",
     "[name][usage_example]"
 ) {
-    Name name1{nc->intern("hello")};
-    Name name2{nc->intern("world")};
-    Name name3{nc->intern("hello")};
+    Name name1{nc_->intern("hello")};
+    Name name2{nc_->intern("world")};
+    Name name3{nc_->intern("hello")};
 
     // Check values
     CHECK(name1.get_view() == "hello");
@@ -73,7 +80,7 @@ TEST_CASE_METHOD(NameTestFixture,
     "Name: Empty string",
     "[name]"
 ) {
-    Name empty{nc->intern("")};
+    Name empty{nc_->intern("")};
     CHECK(empty.get_view().empty());
     CHECK(empty.c_str()[0] == '\0');
 }

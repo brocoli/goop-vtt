@@ -9,3 +9,6 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
+
+#define CONSTEXPR_XXH3_ALLOW_CLASS_REPR
+#include <constexpr-xxh3.h>

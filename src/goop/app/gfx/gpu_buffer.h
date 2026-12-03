@@ -1,9 +1,9 @@
 #pragma once
 
+#include <cstdint>
+
 #include <volk.h>
 #include <vk_mem_alloc.h>
-
-#include <cstdint>
 
 namespace goop::app {
 

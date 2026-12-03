@@ -1,14 +1,17 @@
 #pragma once
 #include <foundation/prelude.h>
 
-#include <goop/app/gfx/gfx_image.h>
-#include <goop/app/gfx/gfx_texture.h>
-#include <goop/app/gfx/gfx_vertex.h>
-#include <goop/app/gfx/gpu_buffer.h>
-#include <goop/app/gfx/gpu_image.h>
-#include <goop/app/gfx/vulkan_frame_resources.h>
-
-#include <foundation/memory.h>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <inplace_vector>
+#include <memory>
+#include <new>
+#include <span>
+#include <stop_token>
+#include <thread>
+#include <utility>
 
 #include <SDL3/SDL.h>
 #include <shaderc/env.h>
@@ -16,15 +19,15 @@
 #include <volk.h>
 #include <vk_mem_alloc.h>
 
-#include <atomic>
-#include <cstdint>
-#include <functional>
-#include <inplace_vector>
-#include <memory>
-#include <new>
-#include <span>
-#include <thread>
-#include <utility>
+#include <foundation/memory.h>
+
+#include <goop/app/gfx/gfx_image.h>
+#include <goop/app/gfx/gfx_texture.h>
+#include <goop/app/gfx/gfx_vertex.h>
+#include <goop/app/gfx/gpu_buffer.h>
+#include <goop/app/gfx/gpu_image.h>
+#include <goop/app/gfx/vulkan_frame_resources.h>
+
 
 namespace goop::app {
 
@@ -39,7 +42,7 @@ public:
 
     bool initialize(
         SDL_Window& sdl_window,
-        std::inplace_vector<const char*, 8>&& instance_extensions
+        std::inplace_vector<const char*, 8> instance_extensions
     );
     void teardown();
 
@@ -84,12 +87,12 @@ private:
         void*
     );
 
-    static inline constexpr std::uint32_t VULKAN_VERSION{VK_API_VERSION_1_4};
-    static inline constexpr shaderc_env_version SHADERC_VULKAN_VERSION{shaderc_env_version_vulkan_1_4};
-	static inline constexpr VkFormat DEPTH_BUFFER_FORMAT{VK_FORMAT_D32_SFLOAT};
-    static inline constexpr std::size_t MAX_FRAMES_IN_FLIGHT{2};
+    static constexpr std::uint32_t VULKAN_VERSION{VK_API_VERSION_1_4};
+    static constexpr shaderc_env_version SHADERC_VULKAN_VERSION{shaderc_env_version_vulkan_1_4};
+	static constexpr VkFormat DEPTH_BUFFER_FORMAT{VK_FORMAT_D32_SFLOAT};
+    static constexpr std::size_t MAX_FRAMES_IN_FLIGHT{2};
 
-    const std::function<void(std::uint32_t&, std::uint32_t&)> get_window_width_height_;
+    const std::function<void(std::uint32_t&, std::uint32_t&)> get_window_width_height_; // NOLINT(readability-identifier-naming)
 
     VmaAllocator_T* vma_{VK_NULL_HANDLE};
 

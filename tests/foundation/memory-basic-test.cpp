@@ -1,13 +1,13 @@
-#include <foundation/memory.h>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <system_error>
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <algorithm>
-#include <cstddef>
-#include <expected>
-#include <math.h>
-#include <memory>
-#include <system_error>
+#include <foundation/memory.h>
 
 using namespace goop;
 using namespace goop::foundation;
@@ -38,7 +38,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<BulkKind>& bulk_arena = *result.value().get();
+    Arena<BulkKind>& bulk_arena = *result.value();
 
     PoD* pod{mc.allocate<PoD>(bulk_arena)};
 
@@ -68,7 +68,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<BulkKind>& bulk_arena = *result.value().get();
+    Arena<BulkKind>& bulk_arena = *result.value();
 
     PoD* pods{mc.allocate_many_contiguous<PoD>(
         bulk_arena,
@@ -120,7 +120,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<BulkKind>& bulk_arena = *result.value().get();
+    Arena<BulkKind>& bulk_arena = *result.value();
 
     PoD* pods{nullptr};
 
@@ -161,7 +161,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<BulkKind>& bulk_arena = *result.value().get();
+    Arena<BulkKind>& bulk_arena = *result.value();
 
     Header* flexible_buffer_header{mc.allocate_flexible<Header>(
         bulk_arena,
@@ -191,7 +191,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<BulkKind>& bulk_arena = *result.value().get();
+    Arena<BulkKind>& bulk_arena = *result.value();
 
     PoD* pods{mc.allocate_many_count<PoD>(bulk_arena, 5)};
 
@@ -242,7 +242,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<BulkKind>& bulk_arena = *result.value().get();
+    Arena<BulkKind>& bulk_arena = *result.value();
 
     PoD* pods{mc.allocate_many_contiguous<PoD>(
         bulk_arena,
@@ -297,7 +297,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<BulkKind>& bulk_arena = *result.value().get();
+    Arena<BulkKind>& bulk_arena = *result.value();
 
     PoD* pods{mc.allocate_many_contiguous<PoD>(
         bulk_arena,
@@ -356,7 +356,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<PoolKind<PoD>>& pool_arena = *result.value().get();
+    Arena<PoolKind<PoD>>& pool_arena = *result.value();
 
     PoD* pod{mc.allocate(pool_arena)};
 
@@ -386,7 +386,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<PoolKind<PoD>>& pool_arena = *result.value().get();
+    Arena<PoolKind<PoD>>& pool_arena = *result.value();
 
     ContentSpan<PoD> pods{mc.allocate_many_contiguous<PoD>(
         pool_arena,
@@ -440,7 +440,7 @@ TEST_CASE(
     };
     REQUIRE(result.has_value());
 
-    Arena<PoolKind<PoD>>& pool_arena = *result.value().get();
+    Arena<PoolKind<PoD>>& pool_arena = *result.value();
 
     ContentSpan<PoD> pods{mc.allocate_many_contiguous<PoD>(
         pool_arena,
@@ -478,16 +478,16 @@ TEST_CASE(
     struct PoD {
         std::size_t contents_{CONTENT_VALUE};
     };
-    constexpr std::size_t align = alignof(PoD);
+    constexpr std::size_t ALIGN{alignof(PoD)};
 
     MemCentral mc{};
 
-    std::expected<std::unique_ptr<Arena<StackKind<align>>>, std::error_code> result{
-        mc.new_stack_arena<align>(pow2(10), pow2(6))
+    std::expected<std::unique_ptr<Arena<StackKind<ALIGN>>>, std::error_code> result{
+        mc.new_stack_arena<ALIGN>(pow2(10), pow2(6))
     };
     REQUIRE(result.has_value());
 
-    Arena<StackKind<align>>& stack_arena = *result.value().get();
+    Arena<StackKind<ALIGN>>& stack_arena = *result.value();
 
     PoD* pod{mc.allocate<PoD>(stack_arena)};
 
@@ -509,16 +509,16 @@ TEST_CASE(
         std::size_t contents_;
         char some_char_;
     };
-    constexpr std::size_t align = alignof(PoD);
+    constexpr std::size_t ALIGN{alignof(PoD)};
 
     MemCentral mc{};
 
-    std::expected<std::unique_ptr<Arena<StackKind<align>>>, std::error_code> result{
-        mc.new_stack_arena<align>(pow2(11), pow2(9))
+    std::expected<std::unique_ptr<Arena<StackKind<ALIGN>>>, std::error_code> result{
+        mc.new_stack_arena<ALIGN>(pow2(11), pow2(9))
     };
     REQUIRE(result.has_value());
 
-    Arena<StackKind<align>>& stack_arena = *result.value().get();
+    Arena<StackKind<ALIGN>>& stack_arena = *result.value();
 
     ContentSpan<PoD> pods{mc.allocate_many_contiguous<PoD>(
         stack_arena,
@@ -574,16 +574,16 @@ TEST_CASE(
         char some_char_;
     };
 
-    constexpr std::size_t align = std::max(alignof(PoDOne), alignof(PoDTwo));
+    constexpr std::size_t ALIGN{std::max(alignof(PoDOne), alignof(PoDTwo))};
 
     MemCentral mc{};
 
-    std::expected<std::unique_ptr<Arena<StackKind<align>>>, std::error_code> result{
-        mc.new_stack_arena<align>(pow2(11), pow2(9))
+    std::expected<std::unique_ptr<Arena<StackKind<ALIGN>>>, std::error_code> result{
+        mc.new_stack_arena<ALIGN>(pow2(11), pow2(9))
     };
     REQUIRE(result.has_value());
 
-    Arena<StackKind<align>>& stack_arena = *result.value().get();
+    Arena<StackKind<ALIGN>>& stack_arena = *result.value();
 
     ContentSpan<PoDTwo> pods_two{mc.allocate_many_contiguous<PoDTwo>(
         stack_arena,

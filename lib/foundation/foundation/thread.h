@@ -12,7 +12,7 @@
 namespace goop {
 
 inline void thread_name(const char* s) {
-#if defined(_WIN32)
+#ifdef _WIN32
     wchar_t name_buffer[16] = L"goop:";
 
     const std::size_t prefix_size{std::wcslen(name_buffer)};
@@ -38,12 +38,12 @@ inline void thread_name(const char* s) {
 
     SetThreadDescription(GetCurrentThread(), name_buffer);
 
-#elif defined(__linux__)
+#elifdef __linux__
     char name_buffer[16];
     std::snprintf(name_buffer, 16, "goop:%s", s);
     pthread_setname_np(pthread_self(), name_buffer);
 
-#elif defined(__APPLE__)
+#elifdef __APPLE__
     char name_buffer[16];
     std::snprintf(name_buffer, 16, "goop:%s", s);
     pthread_setname_np(name_buffer);

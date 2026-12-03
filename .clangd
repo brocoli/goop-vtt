@@ -1,11 +1,30 @@
 CompileFlags:
   Add: [-std=c++26]
+  CompilationDatabase: build/Debug
+
+Diagnostics:
+  UnusedIncludes: Strict
+  MissingIncludes: Strict
+  Includes:
+    IgnoreHeader:
+      - foundation/prelude\.h
+      - fmt/base\.h
+      - glm/ext/.*
+      - SDL3/SDL_[^mv].*\.h
+      - SDL3/SDL_(main_impl|messagebox|metal|misc|mouse|mutex)\.h
+      - SDL3/SDL_(version|video)\.h
+      - vulkan/vulkan_core\.h
+      - vulkan/vk_platform\.h
 
 ---
 
 If:
   PathMatch: extern/.*
 Diagnostics:
-  Suppress: '*'
+  Suppress: ['*']
+  ClangTidy:
+    Remove: ['*']
+  UnusedIncludes: None
+  MissingIncludes: None
 CompileFlags:
   Add: [-w, -ferror-limit=0]
