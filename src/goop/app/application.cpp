@@ -128,7 +128,7 @@ void Application::teardown_vulkan_and_sdl() {
         vk_backend_->teardown();
         vk_backend_ = nullptr;
     }
-\
+
     fmt::print("goop: Tearing down SDL\n");
 
     if (window_ != nullptr) {
