@@ -45,7 +45,6 @@ add_executable(${PROJECT_NAME} ${GOOP_SOURCES})
 
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/extern/tinygltf
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_26)
@@ -61,15 +60,19 @@ set_source_files_properties(src/goop/app/gfx/vulkan_backend.cpp PROPERTIES
 ## external dependencies
 find_package(Vulkan REQUIRED COMPONENTS shaderc_combined glslang SPIRV-Tools)
 
+set(GLM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
-set(GLM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TINYGLTF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TINYGLTF_BUILD_LOADER_EXAMPLE OFF CACHE BOOL "" FORCE)
+
+add_library(tinygltf INTERFACE)
+target_include_directories(tinygltf SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/extern/tinygltf)
 
 block(SCOPE_FOR DIAGNOSTICS)
     cmake_diagnostic(SET CMD_DEPRECATED IGNORE)
     add_subdirectory(extern/glm SYSTEM EXCLUDE_FROM_ALL)
     add_subdirectory(extern/SDL SYSTEM EXCLUDE_FROM_ALL)
-    add_subdirectory(extern/tinygltf SYSTEM EXCLUDE_FROM_ALL)
     add_subdirectory(extern/volk SYSTEM EXCLUDE_FROM_ALL)
     add_subdirectory(extern/vma SYSTEM EXCLUDE_FROM_ALL)
 endblock()
@@ -80,6 +83,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     glm::glm
     SDL3::SDL3
     SPIRV-Tools-opt
+    tinygltf
     volk::volk
     Vulkan::Headers
     Vulkan::shaderc_combined
