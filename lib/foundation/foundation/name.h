@@ -22,7 +22,7 @@ namespace detail {
 
 struct UniqueName {
 public:
-    const char* c_str() const {
+    [[nodiscard]] const char* c_str() const {
         return reinterpret_cast<const char*>(this) + sizeof(UniqueName);
     }
 
@@ -103,15 +103,15 @@ public:
     Name() = delete;
     Name& operator=(const Name&) = delete;
 
-    std::uint64_t get_hash() const {
+    [[nodiscard]] std::uint64_t get_hash() const {
         return unique_name_->xxh3_;
     }
 
-    std::string_view get_view() const {
+    [[nodiscard]] std::string_view get_view() const {
         return {unique_name_->c_str(), unique_name_->size_};
     }
 
-    const char* c_str() const {
+    [[nodiscard]] const char* c_str() const {
         return unique_name_->c_str();
     }
 

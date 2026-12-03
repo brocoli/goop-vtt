@@ -26,8 +26,8 @@ Checks: >
   -readability-trailing-comma,
   -readability-uppercase-literal-suffix
 
-WarningsAsErrors: ''
-HeaderFilterRegex: '^(?!.*[\\/]extern[\\/]).*[\\/](src|tests)[\\/].*'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '^(?!.*[\\/]extern[\\/]).*[\\/](src|lib|tests)[\\/].*'
 FormatStyle: none
 
 CheckOptions:
