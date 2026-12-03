@@ -4,11 +4,14 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#include <stb_image.h>
 
 #include <inplace_vector>
 #include <span>
 
 namespace goop::app {
+
+extern foundation::MemCentral* g_MemCentral;
 
 Application::Application() {
     fmt::print("goop: Initializing SDL3 and Vulkan\n");

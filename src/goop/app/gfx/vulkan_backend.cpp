@@ -11,7 +11,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <inplace_vector>
 #include <limits>
@@ -581,26 +583,49 @@ bool VulkanBackend::initialize(
         }
     }
 
-    // Vulkan Command Buffers
+    // Vulkan Transient Command Buffers
 
-    fmt::print("goop: Creating Graphics Command Buffers\n");
+    fmt::print("goop: Creating transient Command Buffers pool\n");
+
+    VkCommandPoolCreateInfo transient_command_pool_info{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+        .queueFamilyIndex = static_cast<std::uint32_t>(graphics_queue_family_index)
+    };
+    VkResult create_transient_command_pool_result{vkCreateCommandPool(
+        vk_device_,
+        &transient_command_pool_info,
+        VK_NULL_HANDLE,
+        &vk_transient_command_pool_
+    )};
+    if (create_transient_command_pool_result != VK_SUCCESS) {
+        fmt::print(
+            stderr, 
+            "vkCreateCommandPool failed: {}\n",
+            fmt::underlying(create_transient_command_pool_result)
+        );
+        teardown();
+        return false;
+    }
+
+    fmt::print("goop: Creating frame Command Buffers and their pools\n");
 
     for (VulkanFrameResources& resources : frame_resources_) {
-        VkCommandPoolCreateInfo command_pool_info{
+        VkCommandPoolCreateInfo resource_command_pool_info{
             .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
             .queueFamilyIndex = static_cast<std::uint32_t>(graphics_queue_family_index)
         };
-        VkResult create_command_pool_result{vkCreateCommandPool(
+        VkResult create_resource_command_pool_result{vkCreateCommandPool(
             vk_device_,
-            &command_pool_info,
+            &resource_command_pool_info,
             VK_NULL_HANDLE,
             &resources.command_pool_
         )};
-        if (create_command_pool_result != VK_SUCCESS) {
+        if (create_resource_command_pool_result != VK_SUCCESS) {
             fmt::print(
                 stderr, 
                 "vkCreateCommandPool failed: {}\n",
-                fmt::underlying(create_command_pool_result)
+                fmt::underlying(create_resource_command_pool_result)
             );
             teardown();
             return false;
@@ -670,6 +695,12 @@ void VulkanBackend::teardown() {
         ); // destroys buffers as well
     }
 
+    vkDestroyCommandPool(
+        vk_device_,
+        vk_transient_command_pool_,
+        VK_NULL_HANDLE
+    ); // destroys buffers as well
+
     if (vk_pipeline_layout_) {
         vkDestroyPipelineLayout(
             vk_device_,
@@ -723,6 +754,119 @@ void VulkanBackend::teardown() {
     volkFinalize();
 }
 
+bool VulkanBackend::load_data() {
+    // cpu-side graphics vertex buffer
+
+    constexpr std::size_t VERTEX_BUFFER_BYTES{pow2(26)};
+    constexpr std::size_t TOTAL_VERTICES{VERTEX_BUFFER_BYTES / sizeof(GfxVertex)};
+
+    std::expected<std::unique_ptr<BulkArena>, std::error_code> vertex_arena_result{
+        g_MemCentral->new_bulk_arena(
+            VERTEX_BUFFER_BYTES,
+            VERTEX_BUFFER_BYTES
+        )
+    };
+    if (!vertex_arena_result.has_value()) {
+        fmt::print(stderr, "Could not create graphics vertex arena\n");
+        return false;
+    }
+    gfx_vertex_arena_ = std::move(vertex_arena_result.value());
+
+    GfxVertex* vertices{g_MemCentral->allocate_many_count<GfxVertex>(
+        *gfx_vertex_arena_,
+        TOTAL_VERTICES
+    )};
+
+    gfx_vertices_ = std::span{vertices, TOTAL_VERTICES};
+
+    // cpu-side graphics index buffer
+
+    constexpr std::size_t INDEX_BUFFER_BYTES{pow2(25)};
+    constexpr std::size_t TOTAL_INDICES{INDEX_BUFFER_BYTES / sizeof(std::uint32_t)};
+
+    std::expected<std::unique_ptr<BulkArena>, std::error_code> index_arena_result{
+        g_MemCentral->new_bulk_arena(
+            INDEX_BUFFER_BYTES,
+            INDEX_BUFFER_BYTES
+        )
+    };
+    if (!index_arena_result.has_value()) {
+        fmt::print(stderr, "Could not create graphics index arena\n");
+        return false;
+    }
+    gfx_index_arena_ = std::move(index_arena_result.value());
+
+    std::uint32_t* indices{g_MemCentral->allocate_many_count<std::uint32_t>(
+        *gfx_index_arena_,
+        TOTAL_INDICES
+    )};
+
+    gfx_indices_ = std::span{indices, TOTAL_INDICES};
+
+    // allocate fallback texture into the GPU
+
+    std::uint32_t white_pixel_data{0xFFFFFFFF};
+    GfxImage white_pixel{
+        .format_ = VK_FORMAT_R8G8B8A8_UNORM,
+        .width_ = 1,
+        .height_ = 1,
+        .channels_ = 4,
+        .data_ = reinterpret_cast<std::byte*>(&white_pixel_data)
+    };
+
+    { VkCommandBuffer white_image_command_buffer{start_transient_command_buffer()};
+        auto [image_id, staging_buffer] = create_image(
+            white_image_command_buffer,
+            white_pixel
+        );
+
+        white_image_pixel_id_ = image_id;
+
+        submit_transient_command_buffer(white_image_command_buffer);
+        vmaDestroyBuffer(
+            vma_,
+            staging_buffer.vk_buffer_,
+            staging_buffer.allocation_
+        );
+    }
+
+    // fallback texture sampler
+
+    VkSampler sampler{VK_NULL_HANDLE};
+
+    VkSamplerCreateInfo sampler_info{
+        .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+        .magFilter = VK_FILTER_NEAREST,
+        .minFilter = VK_FILTER_NEAREST,
+        .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .compareEnable = VK_FALSE
+    };
+    VkResult create_sampler_result{vkCreateSampler(
+        vk_device_,
+        &sampler_info,
+        VK_NULL_HANDLE,
+        &sampler
+    )};
+    if (create_sampler_result != VK_SUCCESS) {
+        fmt::print(
+            stderr,
+            "vkCreateSampler failed: {}\n",
+            fmt::underlying(create_sampler_result)
+        );
+        return false;
+    }
+
+    vk_samplers_.push_back(sampler);
+    gfx_textures_.push_back({
+        .image_id_ = white_image_pixel_id_,
+        .sampler_id_ = vk_samplers_.size()
+    });
+
+    return true;
+}
+
 void VulkanBackend::set_swapchain_needs_recreation() {
     vk_swapchain_needs_recreation_.store(true, std::memory_order_relaxed);
 }
@@ -771,7 +915,11 @@ bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) 
         &vk_swapchain_
     )};
     if (create_swapchain_result != VK_SUCCESS) {
-        fmt::print(stderr, "vkCreateSwapchainKHR failed\n");
+        fmt::print(
+            stderr,
+            "vkCreateSwapchainKHR failed: {}\n",
+            fmt::underlying(create_swapchain_result)
+        );
         return false;
     }
 
@@ -913,6 +1061,47 @@ bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) 
     return true;
 }
 
+void VulkanBackend::teardown_swapchain() {
+    for (VkImageView swapchain_image_view : vk_swapchain_image_views_) {
+        vkDestroyImageView(
+            vk_device_,
+            swapchain_image_view,
+            VK_NULL_HANDLE
+        );
+    }
+    vk_swapchain_image_views_.clear();
+    vk_swapchain_image_views_.resize(vk_swapchain_image_views_.capacity());
+
+    for (VkSemaphore& semaphore : vk_render_complete_semaphores_) {
+        vkDestroySemaphore(vk_device_, semaphore, VK_NULL_HANDLE);
+    }
+    vk_render_complete_semaphores_.clear();
+    vk_render_complete_semaphores_.resize(vk_render_complete_semaphores_.capacity());
+
+    if (vk_swapchain_ != VK_NULL_HANDLE) {
+        vkDestroySwapchainKHR(
+            vk_device_,
+            vk_swapchain_,
+            VK_NULL_HANDLE
+        );
+        vk_swapchain_ = VK_NULL_HANDLE;
+    }
+
+    if (vk_depth_image_view_) {
+        vkDestroyImageView(
+            vk_device_,
+            vk_depth_image_view_,
+            VK_NULL_HANDLE
+        );
+        vmaDestroyImage(
+            vma_,
+            vk_depth_image_,
+            vma_depth_image_alloc_
+        );
+        vk_depth_image_view_ = VK_NULL_HANDLE;
+    }
+}
+
 bool VulkanBackend::create_all_shaders() {
     vk_vertex_shader_ = create_shader("shader.vert", shaderc_vertex_shader);
     if (vk_vertex_shader_ == VK_NULL_HANDLE) {
@@ -941,7 +1130,7 @@ VkShaderModule VulkanBackend::create_shader(
         sizeof(shader_path)
     )};
     if (expected_filepath_size >= sizeof(shader_path)) {
-        fmt::print(stderr, "Path larger than 2 KiB is way too big: {}", shader_path);
+        fmt::print(stderr, "Path larger than 2 KiB is way too big: {}\n", shader_path);
         return VK_NULL_HANDLE;
     }
 
@@ -955,13 +1144,13 @@ VkShaderModule VulkanBackend::create_shader(
         *scratch_arena_
     )};
     if (!shader_source_result.has_value()) {
-        fmt::print(stderr, "Could not load shader source for: {}", shader_path);
+        fmt::print(stderr, "Could not load shader source for: {}\n", shader_path);
         return VK_NULL_HANDLE;
     }
     std::string_view shader_source{shader_source_result.value()};
 
     if (shader_source.empty()) {
-        fmt::print(stderr, "Failed to deserialize shader source for path: {}", shader_path);
+        fmt::print(stderr, "Failed to deserialize shader source for path: {}\n", shader_path);
         return VK_NULL_HANDLE;
     }
 
@@ -1132,6 +1321,312 @@ VkPipeline VulkanBackend::create_pipeline() const {
     }
 
     return pipeline;
+}
+
+std::pair<std::size_t, GpuBuffer> VulkanBackend::create_image(
+    VkCommandBuffer command_buffer,
+    const GfxImage& image
+) {
+    GpuImage gpu_image;
+
+    VkImageCreateInfo image_info{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = image.format_,
+        .extent{
+            .width = image.width_,
+            .height = image.height_,
+            .depth = 1
+        },
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED
+    };
+    VmaAllocationCreateInfo allocation_info{
+        .usage = VMA_MEMORY_USAGE_AUTO
+    };
+    VkResult create_image_result{vmaCreateImage(
+        vma_,
+        &image_info,
+        &allocation_info,
+        &gpu_image.image_,
+        &gpu_image.allocation_,
+        VK_NULL_HANDLE
+    )};
+    if (create_image_result != VK_SUCCESS) {
+        fmt::print(
+            stderr,
+            "vmaCreateImage failed: {}",
+            fmt::underlying(create_image_result)
+        );
+        return {0, GpuBuffer{}};
+    }
+
+    VkImageViewCreateInfo image_view_info{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = gpu_image.image_,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = image.format_,
+        .subresourceRange{
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .levelCount = 1,
+            .layerCount = 1
+        }
+    };
+    VkResult create_image_view_result{vkCreateImageView(
+        vk_device_,
+        &image_view_info,
+        VK_NULL_HANDLE,
+        &gpu_image.image_view_
+    )};
+    if (create_image_view_result != VK_SUCCESS) {
+        fmt::print(
+            stderr,
+            "vkCreateImageView failed: {}",
+            fmt::underlying(create_image_view_result)
+        );
+        return {0, GpuBuffer{}};
+    }
+
+    VkImageMemoryBarrier2 transfer_barrier{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_NONE,
+        .srcAccessMask = VK_ACCESS_2_NONE,
+        .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+        .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .image = gpu_image.image_,
+        .subresourceRange{
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1
+        }
+    };
+    VkDependencyInfo transfer_dependency_info{
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .imageMemoryBarrierCount = 1,
+        .pImageMemoryBarriers = &transfer_barrier
+    };
+    vkCmdPipelineBarrier2(command_buffer, &transfer_dependency_info);
+
+    const std::size_t total_bytes{image.width_ * image.height_ * image.channels_};
+    GpuBuffer staging_buffer{create_buffer(
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        total_bytes,
+        true,
+        VMA_MEMORY_USAGE_AUTO_PREFER_HOST
+    )};
+    map_buffer_and_memcopy_data(
+        staging_buffer,
+        0,
+        image.data_,
+        total_bytes
+    );
+
+    VkBufferImageCopy buffer_image_copy{
+        .imageSubresource{
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .mipLevel = 0,
+            .baseArrayLayer = 0,
+            .layerCount = 1
+        },
+        .imageExtent{
+            .width = image.width_,
+            .height = image.height_,
+            .depth = 1
+        }
+    };
+    vkCmdCopyBufferToImage(
+        command_buffer,
+        staging_buffer.vk_buffer_,
+        gpu_image.image_,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        1,
+        &buffer_image_copy
+    );
+
+    VkImageMemoryBarrier2 shader_read_barrier{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        .image = gpu_image.image_,
+        .subresourceRange{
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1
+        }
+    };
+    VkDependencyInfo shader_read_dependency_info{
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .imageMemoryBarrierCount = 1,
+        .pImageMemoryBarriers = &shader_read_barrier
+    };
+    vkCmdPipelineBarrier2(
+        command_buffer,
+        &shader_read_dependency_info
+    );
+
+    gpu_images_.push_back(gpu_image);
+    return { gpu_images_.size(), staging_buffer };
+}
+
+GpuBuffer VulkanBackend::create_buffer(
+    VkBufferUsageFlags buffer_usage,
+    std::size_t total_bytes,
+    bool mappable,
+    VmaMemoryUsage vma_memory_usage
+) {
+    GpuBuffer gpu_buffer;
+
+    VkBufferCreateInfo buffer_info{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = total_bytes,
+        .usage = buffer_usage,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE
+    };
+    VmaAllocationCreateInfo allocation_info{
+        .flags = mappable ? VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT : 0u,
+        .usage = vma_memory_usage
+    };
+    VkResult create_buffer_result{vmaCreateBuffer(
+        vma_,
+        &buffer_info,
+        &allocation_info,
+        &gpu_buffer.vk_buffer_,
+        &gpu_buffer.allocation_,
+        VK_NULL_HANDLE
+    )};
+    if (create_buffer_result != VK_SUCCESS) {
+        fmt::print(
+            stderr,
+            "vmaCreateBuffer failed: {}",
+            fmt::underlying(create_buffer_result)
+        );
+        return GpuBuffer{};
+    }
+
+    if (buffer_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) {
+        VkBufferDeviceAddressInfo vertex_bda_info{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+            .buffer = gpu_buffer.vk_buffer_
+        };
+        gpu_buffer.device_address_ = vkGetBufferDeviceAddress(
+            vk_device_,
+            &vertex_bda_info
+        );
+    }
+
+    return gpu_buffer;
+}
+
+void VulkanBackend::map_buffer_and_memcopy_data(
+    const GpuBuffer& gpu_buffer,
+    std::size_t offset,
+    std::byte* src_data,
+    std::size_t total_bytes
+) {
+    void* buffer_address{nullptr};
+    VkResult map_memory_result{vmaMapMemory(
+        vma_,
+        gpu_buffer.allocation_,
+        &buffer_address
+    )};
+    if (map_memory_result != VK_SUCCESS) {
+        fmt::print(
+            stderr,
+            "vmaMapMemory failed: {}",
+            fmt::underlying(map_memory_result)
+        );
+        return;
+    }
+
+    std::memcpy(static_cast<std::byte*>(buffer_address) + offset, src_data, total_bytes);
+
+    vmaUnmapMemory(vma_, gpu_buffer.allocation_);
+}
+
+VkCommandBuffer VulkanBackend::start_transient_command_buffer() {
+    VkCommandBuffer transient_command_buffer{VK_NULL_HANDLE};
+
+    VkCommandBufferAllocateInfo command_buffer_info{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = vk_transient_command_pool_,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 1
+    };
+    VkResult allocate_command_buffers_result{vkAllocateCommandBuffers(
+        vk_device_,
+        &command_buffer_info,
+        &transient_command_buffer
+    )};
+    if (allocate_command_buffers_result != VK_SUCCESS) {
+        fmt::print(
+            stderr, 
+            "vkAllocateCommandBuffers failed: {}\n",
+            fmt::underlying(allocate_command_buffers_result)
+        );
+        return VK_NULL_HANDLE;
+    }
+
+    VkCommandBufferBeginInfo command_buffer_begin_info{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+    };
+    VkResult begin_command_buffer_result{vkBeginCommandBuffer(
+        transient_command_buffer,
+        &command_buffer_begin_info
+    )};
+    if (begin_command_buffer_result != VK_SUCCESS) {
+        fmt::print(
+            stderr, 
+            "vkBeginCommandBuffer failed: {}\n",
+            fmt::underlying(begin_command_buffer_result)
+        );
+        vkFreeCommandBuffers(
+            vk_device_,
+            vk_transient_command_pool_,
+            1,
+            &transient_command_buffer
+        );
+        return VK_NULL_HANDLE;
+    }
+
+    return transient_command_buffer;
+}
+
+void VulkanBackend::submit_transient_command_buffer(VkCommandBuffer transient_command_buffer) {
+    vkEndCommandBuffer(transient_command_buffer);
+
+    VkSubmitInfo submit_info{
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &transient_command_buffer
+    };
+    vkQueueSubmit(
+        vk_graphics_queue_,
+        1,
+        &submit_info,
+        VK_NULL_HANDLE
+    );
+    vkQueueWaitIdle(vk_graphics_queue_); // todo: fix clumsy wait
+    vkFreeCommandBuffers(
+        vk_device_,
+        vk_transient_command_pool_,
+        1,
+        &transient_command_buffer
+    );
 }
 
 void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer"); do {
@@ -1448,47 +1943,6 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
             break;
     }
 } while(true); }
-
-void VulkanBackend::teardown_swapchain() {
-    for (VkImageView swapchain_image_view : vk_swapchain_image_views_) {
-        vkDestroyImageView(
-            vk_device_,
-            swapchain_image_view,
-            VK_NULL_HANDLE
-        );
-    }
-    vk_swapchain_image_views_.clear();
-    vk_swapchain_image_views_.resize(vk_swapchain_image_views_.capacity());
-
-    for (VkSemaphore& semaphore : vk_render_complete_semaphores_) {
-        vkDestroySemaphore(vk_device_, semaphore, VK_NULL_HANDLE);
-    }
-    vk_render_complete_semaphores_.clear();
-    vk_render_complete_semaphores_.resize(vk_render_complete_semaphores_.capacity());
-
-    if (vk_swapchain_ != VK_NULL_HANDLE) {
-        vkDestroySwapchainKHR(
-            vk_device_,
-            vk_swapchain_,
-            VK_NULL_HANDLE
-        );
-        vk_swapchain_ = VK_NULL_HANDLE;
-    }
-
-    if (vk_depth_image_view_) {
-        vkDestroyImageView(
-            vk_device_,
-            vk_depth_image_view_,
-            VK_NULL_HANDLE
-        );
-        vmaDestroyImage(
-            vma_,
-            vk_depth_image_,
-            vma_depth_image_alloc_
-        );
-        vk_depth_image_view_ = VK_NULL_HANDLE;
-    }
-}
 
 VKAPI_ATTR VkBool32 VKAPI_CALL VulkanBackend::vulkan_debug_callback(
     VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
