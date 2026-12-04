@@ -1,3 +1,4 @@
+#include <array>
 #include <cstring>
 #include <expected>
 #include <memory>
@@ -56,24 +57,28 @@ TEST_CASE_METHOD(NameTestFixture,
 ) {
     Name name1{nc_->intern("hello")};
     Name name2{nc_->intern("world")};
-    Name name3{nc_->intern("hello")};
 
-    // Check values
+    std::array<char, 5> name3_raw{'h', 'e', 'l', 'l', 'o'};
+    Name name3{nc_->intern(std::string_view{name3_raw.data(), 5})};
+
     CHECK(name1.get_view() == "hello");
     CHECK(name2.get_view() == "world");
     CHECK(name3.get_view() == "hello");
 
-    // Check c_str
     CHECK(std::strncmp(name1.c_str(), "hello", 8) == 0);
+    CHECK(std::strncmp(name3.c_str(), "hello", 8) == 0);
 
-    // Check equality
     CHECK(name1 == name3);
     CHECK_FALSE(name1 == name2);
 
-    // Check hash consistency
     CHECK(name1.get_hash() == XXH3_64bits_const("hello"));
     CHECK(name1.get_hash() == "hello"_xxh3);
     CHECK(name1.get_hash() == name3.get_hash());
+    CHECK(name3.get_hash() == "hello"_xxh3);
+
+    CHECK(name1.c_str()[name1.get_view().size()] == '\0');
+    CHECK(name2.c_str()[name2.get_view().size()] == '\0');
+    CHECK(name3.c_str()[name3.get_view().size()] == '\0');
 }
 
 TEST_CASE_METHOD(NameTestFixture,

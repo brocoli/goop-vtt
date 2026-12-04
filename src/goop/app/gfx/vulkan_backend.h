@@ -85,9 +85,9 @@ private:
     void render(std::stop_token stop_token);
 
     static VKAPI_ATTR VkBool32 VKAPI_CALL vulkan_debug_callback(
-        VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+        VkDebugUtilsMessageSeverityFlagBitsEXT message_severity,
         VkDebugUtilsMessageTypeFlagsEXT,
-        const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+        const VkDebugUtilsMessengerCallbackDataEXT* p_callback_data,
         void*
     );
 
@@ -111,8 +111,8 @@ private:
     VkColorSpaceKHR vk_swapchain_color_space_{VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}; // or VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT
 
     VkSwapchainKHR vk_swapchain_{VK_NULL_HANDLE};
-    std::uint32_t vk_swapchain_width_{0};
-    std::uint32_t vk_swapchain_height_{0};
+    std::uint32_t vk_swapchain_width_{CONFIG_EMBEDDED.WINDOW.WIDTH};
+    std::uint32_t vk_swapchain_height_{CONFIG_EMBEDDED.WINDOW.HEIGHT};
     std::inplace_vector<
         VkImage,
         CONFIG_EMBEDDED.MEMORY_BUDGET.SWAPCHAIN_RESOURCES_CAPACITY

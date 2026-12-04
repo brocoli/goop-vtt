@@ -25,6 +25,8 @@ if(MSVC)
 endif()
 
 ## external dependencies
+target_compile_definitions(goop-foundation INTERFACE DAW_JSON_ENABLE_FULL_RVO)
+
 block(SCOPE_FOR DIAGNOSTICS)
     cmake_diagnostic(SET CMD_DEPRECATED IGNORE)
     add_subdirectory(extern/cwalk SYSTEM EXCLUDE_FROM_ALL)

@@ -124,7 +124,7 @@ private:
 
     explicit Name(const detail::UniqueName* unique_name) : unique_name_(unique_name) {}
 
-    const detail::UniqueName* unique_name_{nullptr};
+    const detail::UniqueName*const unique_name_; // NOLINT(readability-identifier-naming)
 };
 
 class NameCentral {
@@ -164,19 +164,19 @@ public:
 private:
     const detail::UniqueName* make_unique_name(std::string_view name_string) {
         std::uint64_t hash{XXH3_64bits_const(name_string)};
-        std::size_t size{name_string.size()};
+        std::size_t name_string_size{name_string.size()};
 
         detail::UniqueName* unique_name{mc_.allocate_flexible<detail::UniqueName>(
             *arena_,
-            sizeof(detail::UniqueName) + size + 1,
+            sizeof(detail::UniqueName) + name_string_size + 1,
             alignof(detail::UniqueName),
             hash,
-            static_cast<uint16_t>(size)
+            static_cast<uint16_t>(name_string_size)
         )};
 
         char* text{unique_name->c_str()};
-        std::memcpy(text, name_string.data(), size);
-        text[size] = '\0';
+        std::memcpy(text, name_string.data(), name_string_size);
+        text[name_string_size] = '\0';
 
         return unique_name;
     }

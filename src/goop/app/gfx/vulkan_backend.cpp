@@ -2021,13 +2021,13 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
 } while(true); }
 
 VKAPI_ATTR VkBool32 VKAPI_CALL VulkanBackend::vulkan_debug_callback(
-    VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+    VkDebugUtilsMessageSeverityFlagBitsEXT message_severity,
     VkDebugUtilsMessageTypeFlagsEXT,
-    const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+    const VkDebugUtilsMessengerCallbackDataEXT* p_callback_data,
     void*
 ) {
-    if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
-        fmt::print(stderr, "Validation Layer: {}\n", pCallbackData->pMessage);
+    if (message_severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+        fmt::print(stderr, "Validation Layer: {}\n", p_callback_data->pMessage);
     }
 
     return VK_FALSE;
