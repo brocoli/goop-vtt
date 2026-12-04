@@ -1,0 +1,40 @@
+{
+  // maximum capacities for buffers on the stack for temporary work
+  "buffer_capacity": {
+    "init_vulkan_instance_extensions_size": 8,
+    "init_vulkan_surface_formats_size": 128,
+    "init_vulkan_physical_devices_size": 8,
+    "init_vulkan_physical_device_name_size": 256,
+    "init_vulkan_queue_family_properties_size": 16,
+    "shader_absolute_path_pow2": 11 // 2 KiB
+  },
+
+  // memory budgets for heap-allocated arenas and container-type class members
+  "memory_budget": {
+    "names_bulk_reserved_pow2": 30, // 1 GiB
+    "names_bulk_headroom_pow2": 10, // 1 KiB
+    "vulkan_scratch_bulk_reserved_pow2": 30, // 1 GiB
+    "vulkan_scratch_bulk_headroom_pow2": 16, // 64 KiB
+    "vertices_bulk_total_pow2": 26, // 64 MiB
+    "indices_bulk_total_pow2": 25, // 32 MiB
+    "swapchain_resources_capacity_size": 8
+  },
+
+  // shader configs
+  "shader": {
+    "shaders_directory_path": "src/goop/app/gfx/shader|",
+    "vertex_shader_filename_path": "shader.vert|",
+    "fragment_shader_filename_path": "shader.frag|"
+  },
+
+  // timeouts for various kinds of work
+  "timeout": {
+    "sdl_event_ms_s32": 100
+  },
+
+  // application window configurations
+  "window": {
+    "width_u32": 1280,
+    "height_u32": 720
+  }
+}

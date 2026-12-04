@@ -13,6 +13,8 @@
 
 #include <goop/app/gfx/vulkan_backend.h>
 
+#include <goop/config.h>
+
 namespace goop::app {
 
 extern foundation::MemCentral* g_MemCentral;
@@ -57,14 +59,17 @@ Application::Application() {
         die("SDL_Vulkan_GetInstanceExtensions failed: {}", SDL_GetError());
     }
 
-    std::inplace_vector<const char*, 8> sdl_required_instance_extensions;
+    std::inplace_vector<
+        const char*,
+        CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_INSTANCE_EXTENSIONS
+    > sdl_required_instance_extensions;
     sdl_required_instance_extensions.append_range(std::span{
         sdl_required_instance_extension_names,
         sdl_vk_extension_count
     });
 
     vk_backend_ = new VulkanBackend(
-        [this](std::uint32_t& out_width, std::uint32_t& out_height) -> void {
+        [this](std::uint32_t& out_width, std::uint32_t& out_height) {
             auto [window_width, window_height]
                 = window_dimensions_.load(std::memory_order_relaxed);
             out_width = window_width;
@@ -90,8 +95,12 @@ void Application::run() {
     while (running_) {
         SDL_Event sdl_event;
 
-        if (!SDL_WaitEventTimeout(&sdl_event, 100))
+        if (!SDL_WaitEventTimeout(
+            &sdl_event,
+            CONFIG_EMBEDDED.TIMEOUT.SDL_EVENT_MS
+        )) {
             continue;
+        }
 
         switch (sdl_event.type) {
             case SDL_EVENT_QUIT:

@@ -28,6 +28,7 @@
 #include <goop/app/gfx/gpu_image.h>
 #include <goop/app/gfx/vulkan_frame_resources.h>
 
+#include <goop/config.h>
 
 namespace goop::app {
 
@@ -40,29 +41,32 @@ public:
     );
     ~VulkanBackend();
 
-    bool initialize(
+    [[nodiscard]] bool initialize(
         SDL_Window& sdl_window,
-        std::inplace_vector<const char*, 8> instance_extensions
+        std::inplace_vector<
+            const char*,
+            CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_INSTANCE_EXTENSIONS
+        > instance_extensions
     );
     void teardown();
 
-    bool load_data();
+    [[nodiscard]] bool load_data();
 
     void set_swapchain_needs_recreation();
 
 private:
-    bool create_swapchain(std::uint32_t width, std::uint32_t height);
+    [[nodiscard]] bool create_swapchain(std::uint32_t width, std::uint32_t height);
     void teardown_swapchain();
 
-    bool create_all_shaders();
-    VkShaderModule create_shader(const char* filepath, shaderc_shader_kind kind) const;
-    VkPipeline create_pipeline() const;
+    [[nodiscard]] bool create_all_shaders();
+    [[nodiscard]] VkShaderModule create_shader(const char* filepath, shaderc_shader_kind kind) const;
+    [[nodiscard]] VkPipeline create_pipeline() const;
 
-    std::pair<std::size_t, GpuBuffer> create_image(
+    [[nodiscard]] std::pair<std::size_t, GpuBuffer> create_image(
         VkCommandBuffer command_buffer,
         const GfxImage& image
     );
-    GpuBuffer create_buffer(
+    [[nodiscard]] GpuBuffer create_buffer(
         VkBufferUsageFlags buffer_usage,
         std::size_t total_bytes,
         bool mappable,
@@ -75,7 +79,7 @@ private:
         std::size_t total_bytes
     );
 
-    VkCommandBuffer start_transient_command_buffer();
+    [[nodiscard]] VkCommandBuffer start_transient_command_buffer();
     void submit_transient_command_buffer(VkCommandBuffer transient_command_buffer);
 
     void render(std::stop_token stop_token);
@@ -109,9 +113,18 @@ private:
     VkSwapchainKHR vk_swapchain_{VK_NULL_HANDLE};
     std::uint32_t vk_swapchain_width_{0};
     std::uint32_t vk_swapchain_height_{0};
-    std::inplace_vector<VkImage, 8> vk_swapchain_images_;
-    std::inplace_vector<VkImageView, 8> vk_swapchain_image_views_;
-    std::inplace_vector<VkSemaphore, 8> vk_render_complete_semaphores_;
+    std::inplace_vector<
+        VkImage,
+        CONFIG_EMBEDDED.MEMORY_BUDGET.SWAPCHAIN_RESOURCES_CAPACITY
+    > vk_swapchain_images_;
+    std::inplace_vector<
+        VkImageView,
+        CONFIG_EMBEDDED.MEMORY_BUDGET.SWAPCHAIN_RESOURCES_CAPACITY
+    > vk_swapchain_image_views_;
+    std::inplace_vector<
+        VkSemaphore,
+        CONFIG_EMBEDDED.MEMORY_BUDGET.SWAPCHAIN_RESOURCES_CAPACITY
+    > vk_render_complete_semaphores_;
 
     VkImage vk_depth_image_{VK_NULL_HANDLE};
     VkImageView vk_depth_image_view_{VK_NULL_HANDLE};

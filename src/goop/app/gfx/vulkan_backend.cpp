@@ -41,6 +41,8 @@
 #include <goop/app/gfx/gpu_image.h>
 #include <goop/app/gfx/vulkan_frame_resources.h>
 
+#include <goop/config.h>
+
 #ifdef __clang__
 #pragma clang diagnostic ignored "-Wmissing-designated-field-initializers"
 #endif
@@ -59,7 +61,10 @@ VulkanBackend::VulkanBackend(
     frame_resources_(MAX_FRAMES_IN_FLIGHT)
 {
     std::expected<std::unique_ptr<BulkArena>, std::error_code> arena_result{
-        g_MemCentral->new_bulk_arena(pow2(30), pow2(16))
+        g_MemCentral->new_bulk_arena(
+            CONFIG_EMBEDDED.MEMORY_BUDGET.VULKAN_SCRATCH_BULK_RESERVED,
+            CONFIG_EMBEDDED.MEMORY_BUDGET.VULKAN_SCRATCH_BULK_HEADROOM
+        )
     };
     if (!arena_result.has_value()) {
         die("Failed to create scratch arena for VulkanBackend");
@@ -74,7 +79,10 @@ VulkanBackend::~VulkanBackend() {
 
 bool VulkanBackend::initialize(
     SDL_Window& sdl_window,
-    std::inplace_vector<const char*, 8> instance_extensions
+    std::inplace_vector<
+        const char*,
+        CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_INSTANCE_EXTENSIONS
+    > instance_extensions
 ) {
     fmt::print("goop: Initializing volk\n");
 
@@ -108,7 +116,7 @@ bool VulkanBackend::initialize(
 
     // Vulkan Layers
 
-    std::inplace_vector<const char*, 8> vk_layers;
+    std::inplace_vector<const char*, 1> vk_layers;
     vk_layers.push_back("VK_LAYER_KHRONOS_validation");
 
     for (std::size_t i{0}; i < vk_layers.size(); ++i) {
@@ -201,7 +209,10 @@ bool VulkanBackend::initialize(
     //       this discards wide-gamut integrated cards,
     //       we need to improve device and color format/space choice
 
-    std::inplace_vector<VkPhysicalDevice, 8> physical_devices(8);
+    std::inplace_vector<
+        VkPhysicalDevice,
+        CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_PHYSICAL_DEVICES
+    > physical_devices(CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_PHYSICAL_DEVICES);
     std::uint32_t physical_devices_count{static_cast<std::uint32_t>(physical_devices.size())};
     VkResult enumerate_physical_devices_result{vkEnumeratePhysicalDevices(
         vk_instance_,
@@ -228,7 +239,7 @@ bool VulkanBackend::initialize(
         return false;
     }
 
-    char chosen_name[256];
+    char chosen_name[CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_PHYSICAL_DEVICE_NAME];
     std::size_t chosen_index{0};
     [this, &physical_devices_count, &physical_devices, &chosen_name, &chosen_index]() -> void {
         for (std::size_t i{0}; i < physical_devices_count; ++i) {
@@ -238,7 +249,12 @@ bool VulkanBackend::initialize(
             vkGetPhysicalDeviceProperties(physical_device, &properties);
 
             if (i == 0) {
-                std::snprintf(chosen_name, 256, "%s", properties.deviceName);
+                std::snprintf(
+                    chosen_name,
+                    CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_PHYSICAL_DEVICE_NAME,
+                    "%s",
+                    properties.deviceName
+                );
             }
 
             if (properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
@@ -246,11 +262,19 @@ bool VulkanBackend::initialize(
 
             if (!vk_physical_device_is_discrete_) {
                 chosen_index = i;
-                std::snprintf(chosen_name, 256, "%s", properties.deviceName);
+                std::snprintf(
+                    chosen_name,
+                    CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_PHYSICAL_DEVICE_NAME,
+                    "%s",
+                    properties.deviceName
+                );
                 vk_physical_device_is_discrete_ = true;
             }
 
-            std::inplace_vector<VkSurfaceFormatKHR, 128> surface_formats(128);
+            std::inplace_vector<
+                VkSurfaceFormatKHR,
+                CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_SURFACE_FORMATS
+            > surface_formats(CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_SURFACE_FORMATS);
             std::uint32_t surface_formats_count{static_cast<std::uint32_t>(surface_formats.size())};
             VkResult get_surface_formats_result{vkGetPhysicalDeviceSurfaceFormatsKHR(
                 physical_device,
@@ -277,7 +301,12 @@ bool VulkanBackend::initialize(
                     surface_format.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT
                 ) {
                     chosen_index = i;
-                    std::snprintf(chosen_name, 256, "%s", properties.deviceName);
+                    std::snprintf(
+                        chosen_name,
+                        CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_PHYSICAL_DEVICE_NAME,
+                        "%s",
+                        properties.deviceName
+                    );
                     vk_swapchain_color_format_ = VK_FORMAT_R16G16B16A16_SFLOAT;
                     vk_swapchain_color_space_ = VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
                     return;
@@ -297,8 +326,11 @@ bool VulkanBackend::initialize(
 
     // Vulkan Graphics Queue
 
-    std::inplace_vector<VkQueueFamilyProperties2, 16> queue_family_properties(
-        16,
+    std::inplace_vector<
+        VkQueueFamilyProperties2,
+        CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_QUEUE_FAMILY_PROPERTIES
+    > queue_family_properties(
+        CONFIG_EMBEDDED.BUFFER_CAPACITY.INIT_VULKAN_QUEUE_FAMILY_PROPERTIES,
         { .sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2 }
     );
     std::uint32_t queue_family_count{static_cast<std::uint32_t>(queue_family_properties.size())};
@@ -778,13 +810,14 @@ void VulkanBackend::teardown() {
 bool VulkanBackend::load_data() {
     // cpu-side graphics vertex buffer
 
-    constexpr std::size_t VERTEX_BUFFER_BYTES{pow2(26)};
-    constexpr std::size_t TOTAL_VERTICES{VERTEX_BUFFER_BYTES / sizeof(GfxVertex)};
+    constexpr std::size_t TOTAL_VERTICES{
+        CONFIG_EMBEDDED.MEMORY_BUDGET.VERTICES_BULK_TOTAL / sizeof(GfxVertex)
+    };
 
     std::expected<std::unique_ptr<BulkArena>, std::error_code> vertex_arena_result{
         g_MemCentral->new_bulk_arena(
-            VERTEX_BUFFER_BYTES,
-            VERTEX_BUFFER_BYTES
+            CONFIG_EMBEDDED.MEMORY_BUDGET.VERTICES_BULK_TOTAL,
+            CONFIG_EMBEDDED.MEMORY_BUDGET.VERTICES_BULK_TOTAL
         )
     };
     if (!vertex_arena_result.has_value()) {
@@ -802,13 +835,14 @@ bool VulkanBackend::load_data() {
 
     // cpu-side graphics index buffer
 
-    constexpr std::size_t INDEX_BUFFER_BYTES{pow2(25)};
-    constexpr std::size_t TOTAL_INDICES{INDEX_BUFFER_BYTES / sizeof(std::uint32_t)};
+    constexpr std::size_t TOTAL_INDICES{
+        CONFIG_EMBEDDED.MEMORY_BUDGET.INDICES_BULK_TOTAL / sizeof(std::uint32_t)
+    };
 
     std::expected<std::unique_ptr<BulkArena>, std::error_code> index_arena_result{
         g_MemCentral->new_bulk_arena(
-            INDEX_BUFFER_BYTES,
-            INDEX_BUFFER_BYTES
+            CONFIG_EMBEDDED.MEMORY_BUDGET.INDICES_BULK_TOTAL,
+            CONFIG_EMBEDDED.MEMORY_BUDGET.INDICES_BULK_TOTAL
         )
     };
     if (!index_arena_result.has_value()) {
@@ -905,11 +939,17 @@ bool VulkanBackend::create_swapchain(std::uint32_t width, std::uint32_t height) 
     }
 
     std::uint32_t requested_image_count{
-        std::max(std::uint32_t{2}, surface_capabilities.minImageCount)
+        std::max(std::uint32_t{MAX_FRAMES_IN_FLIGHT}, surface_capabilities.minImageCount)
     };
     if (surface_capabilities.maxImageCount > 0) {
         requested_image_count =
             std::min(requested_image_count, surface_capabilities.maxImageCount);
+        fmt::print(
+            stdout,
+            "goop: surface_capabilities.maxImageCount smaller than desired: {}, but wanted {}\n",
+            surface_capabilities.maxImageCount,
+            requested_image_count
+        );
     }
 
     VkSwapchainCreateInfoKHR swapchain_create_info{
@@ -1124,13 +1164,19 @@ void VulkanBackend::teardown_swapchain() {
 }
 
 bool VulkanBackend::create_all_shaders() {
-    vk_vertex_shader_ = create_shader("shader.vert", shaderc_vertex_shader);
+    vk_vertex_shader_ = create_shader(
+        CONFIG_EMBEDDED.SHADER.VERTEX_SHADER_FILENAME,
+        shaderc_vertex_shader
+    );
     if (vk_vertex_shader_ == VK_NULL_HANDLE) {
         fmt::print(stderr, "Could not create vertex shader\n");
         return false;
     }
 
-    vk_fragment_shader_ = create_shader("shader.frag", shaderc_fragment_shader);
+    vk_fragment_shader_ = create_shader(
+        CONFIG_EMBEDDED.SHADER.FRAGMENT_SHADER_FILENAME,
+        shaderc_fragment_shader
+    );
     if (vk_fragment_shader_ == VK_NULL_HANDLE) {
         fmt::print(stderr, "Could not create fragment shader\n");
         return false;
@@ -1143,15 +1189,20 @@ VkShaderModule VulkanBackend::create_shader(
     const char* filepath,
     shaderc_shader_kind kind
 ) const {
-    char shader_path[pow2(11)];
+    char shader_path[CONFIG_EMBEDDED.BUFFER_CAPACITY.SHADER_ABSOLUTE_PATH];
     const std::size_t expected_filepath_size{cwk_path_join(
-        "src/goop/app/gfx/shader",
+        CONFIG_EMBEDDED.SHADER.SHADERS_DIRECTORY,
         filepath,
         shader_path,
         sizeof(shader_path)
     )};
     if (expected_filepath_size >= sizeof(shader_path)) {
-        fmt::print(stderr, "Path larger than 2 KiB is way too big: {}\n", shader_path);
+        fmt::print(
+            stderr,
+            "Path larger than {} KiB is way too big: {}\n",
+            CONFIG_EMBEDDED.BUFFER_CAPACITY.SHADER_ABSOLUTE_PATH / pow2(10),
+            shader_path
+        );
         return VK_NULL_HANDLE;
     }
 
@@ -1660,8 +1711,10 @@ void VulkanBackend::render(std::stop_token stop_token) { thread_name("renderer")
         vkDeviceWaitIdle(vk_device_);
         teardown_swapchain();
         get_window_width_height_(vk_swapchain_width_, vk_swapchain_height_);
-        create_swapchain(vk_swapchain_width_, vk_swapchain_height_);
-        vk_swapchain_needs_recreation_.store(false, std::memory_order_relaxed);
+
+        if(create_swapchain(vk_swapchain_width_, vk_swapchain_height_)) {
+            vk_swapchain_needs_recreation_.store(false, std::memory_order_relaxed);
+        }
     }
 
     const std::size_t current_frame_resources_index{

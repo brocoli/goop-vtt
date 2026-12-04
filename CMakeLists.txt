@@ -28,12 +28,14 @@ endif()
 block(SCOPE_FOR DIAGNOSTICS)
     cmake_diagnostic(SET CMD_DEPRECATED IGNORE)
     add_subdirectory(extern/cwalk SYSTEM EXCLUDE_FROM_ALL)
+    add_subdirectory(extern/daw_json_link SYSTEM EXCLUDE_FROM_ALL)
     add_subdirectory(extern/fmt SYSTEM EXCLUDE_FROM_ALL)
     add_subdirectory(extern/unordered_dense SYSTEM EXCLUDE_FROM_ALL)
 endblock()
 
 target_link_libraries(goop-foundation INTERFACE
     cwalk
+    daw::daw-json-link
     fmt::fmt
     unordered_dense::unordered_dense)
 
@@ -104,13 +106,15 @@ if(TARGET volk)
     target_compile_options(volk PRIVATE -w)
 endif()
 
-set_source_files_properties(src/vma_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties(
+    src/goop/config/config.cpp PROPERTIES COMPILE_OPTIONS "-Wno-Wc23-extensions")
 
 ## executable compiler options
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(${PROJECT_NAME} PRIVATE
         -Wall -Wextra -Wsuggest-override
-        -fno-exceptions -fno-rtti)
+        -fno-exceptions -fno-rtti
+        --embed-dir=${CMAKE_CURRENT_SOURCE_DIR}/config)
     target_compile_definitions(${PROJECT_NAME} PRIVATE
         _LIBCPP_NO_EXCEPTIONS
         _GLIBCXX_NO_EXCEPTIONS)

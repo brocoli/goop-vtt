@@ -34,3 +34,6 @@
 [submodule "extern/stb"]
 	path = extern/stb
 	url = https://github.com/nothings/stb
+[submodule "extern/daw_json_link"]
+	path = extern/daw_json_link
+	url = https://github.com/beached/daw_json_link

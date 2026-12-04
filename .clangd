@@ -8,6 +8,7 @@ Diagnostics:
   Includes:
     IgnoreHeader:
       - foundation/prelude\.h
+      - daw/json/.*
       - fmt/base\.h
       - glm/ext/.*
       - SDL3/SDL_[^mv].*\.h
@@ -28,3 +29,10 @@ Diagnostics:
   MissingIncludes: None
 CompileFlags:
   Add: [-w, -ferror-limit=0]
+
+---
+
+If:
+  PathMatch: src/goop/config\.h
+Diagnostics:
+  Suppress: [pp_file_not_found]

@@ -12,6 +12,8 @@
 
 #include <goop/app/application.h>
 
+#include <goop/config.h>
+
 namespace goop::app {
 
 extern foundation::MemCentral* g_MemCentral;
@@ -32,7 +34,10 @@ void create_globals() {
     // NameCentral
 
     std::expected<std::unique_ptr<BulkArena>, std::error_code> name_arena_result{
-        g_MemCentral->new_bulk_arena(pow2(30), pow2(10))
+        g_MemCentral->new_bulk_arena(
+            CONFIG_EMBEDDED.MEMORY_BUDGET.NAMES_BULK_RESERVED,
+            CONFIG_EMBEDDED.MEMORY_BUDGET.NAMES_BULK_HEADROOM
+        )
     };
     if (!name_arena_result.has_value()) {
         die("Failed to create arena for NameCentral");

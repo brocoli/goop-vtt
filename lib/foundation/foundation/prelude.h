@@ -52,7 +52,7 @@ DeferImpl(Invocable) -> DeferImpl<Invocable>;
 // Error Handling
 
 template<typename... Args>
-[[noreturn]] inline void die(fmt::format_string<Args...> format, Args&&... args) {
+[[noreturn]] constexpr void die(fmt::format_string<Args...> format, Args&&... args) {
     fmt::print(stderr, format, std::forward<Args>(args)...);
     fmt::print(stderr, "\n");
     std::abort();
@@ -67,7 +67,10 @@ struct CStrImpl {
 };
 
 consteval CStrImpl operator""_csl(const char* buffer, std::size_t size) {
-    return {buffer, size};
+    return {
+        .buffer_ = buffer,
+        .size_ = size,
+    };
 }
 
 // Variadic Template and Constructor Utilities
